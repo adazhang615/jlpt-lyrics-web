@@ -28,6 +28,20 @@ type Drill = {
   explanation: string;
 };
 
+type LyricLine = {
+  ja: string;
+  zh: string;
+};
+
+type GeneratedResult = {
+  lines: LyricLine[];
+  vocab: VocabItem[];
+  grammar: GrammarItem[];
+  drills: Drill[];
+  mode: "ai" | "local";
+  note?: string;
+};
+
 type GeneratedInput = {
   songTitle: string;
   artist: string;
@@ -216,6 +230,20 @@ function generateDrills(vocab: VocabItem[], grammar: GrammarItem[], level: Level
   ];
 }
 
+function makeLocalResult(lyrics: string, level: Level): GeneratedResult {
+  const rawLines = normalizeLines(lyrics);
+  const vocab = extractVocabulary(rawLines, level);
+  const grammar = extractGrammar(rawLines, level);
+  return {
+    lines: rawLines.map((line) => ({ ja: annotateKana(line), zh: makeTranslation(line) })),
+    vocab,
+    grammar,
+    drills: generateDrills(vocab, grammar, level),
+    mode: "local",
+    note: "当前是本地演示模式，只能命中内置小词库；配置 AI 后可换歌生成完整翻译、词汇和语法。",
+  };
+}
+
 function htmlEscape(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
@@ -240,9 +268,11 @@ export default function Home() {
   const [level, setLevel] = useState<Level>("N5");
   const [lyrics, setLyrics] = useState(starterLyrics);
   const [generatedInput, setGeneratedInput] = useState<GeneratedInput | null>(null);
+  const [generatedResult, setGeneratedResult] = useState<GeneratedResult | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [isTrainingOpen, setIsTrainingOpen] = useState(false);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [isGenerating, setIsGenerating] = useState(false);
   const [formMessage, setFormMessage] = useState("填写完成后点击确认生成，右侧才会更新学习材料。");
 
   const generatedTitle = generatedInput?.songTitle ?? "";
@@ -250,17 +280,12 @@ export default function Home() {
   const generatedLevel = generatedInput?.level ?? level;
 
   const result = useMemo(() => {
-    if (!generatedInput) return { lines: [], vocab: [], grammar: [], drills: [] };
-    const lines = normalizeLines(generatedInput.lyrics);
-    const vocab = extractVocabulary(lines, generatedInput.level);
-    const grammar = extractGrammar(lines, generatedInput.level);
-    const drills = generateDrills(vocab, grammar, generatedInput.level);
-    return { lines, vocab, grammar, drills };
-  }, [generatedInput]);
+    return generatedResult ?? { lines: [], vocab: [], grammar: [], drills: [], mode: "local" as const };
+  }, [generatedResult]);
 
   const handoutHtml = useMemo(() => {
     const lyricRows = result.lines
-      .map((line) => `<tr><td>${htmlEscape(annotateKana(line))}</td><td>${htmlEscape(makeTranslation(line))}</td></tr>`)
+      .map((line) => `<tr><td>${htmlEscape(line.ja)}</td><td>${htmlEscape(line.zh)}</td></tr>`)
       .join("");
     const vocabRows = result.vocab
       .map((item) => `<tr><td>${item.word}</td><td>${item.kana}</td><td>${item.meaning}</td><td>${item.pos}</td><td>${item.jlpt}</td><td>${item.usage}</td></tr>`)
@@ -282,7 +307,7 @@ export default function Home() {
     song_title: generatedTitle,
     artist: generatedArtist,
     target_level: generatedLevel,
-    lyrics: result.lines.map((line) => ({ ja: annotateKana(line), zh: makeTranslation(line) })),
+    lyrics: result.lines,
     vocabulary: result.vocab,
     grammar: result.grammar,
     drills: result.drills,
@@ -303,7 +328,7 @@ export default function Home() {
   const currentQuestion = result.drills[currentQuestionIndex] ?? result.drills[0];
   const selectedCurrentAnswer = currentQuestion ? selectedAnswers[currentQuestion.question] : "";
 
-  function confirmGenerate() {
+  async function confirmGenerate() {
     const cleanTitle = songTitle.trim();
     const cleanArtist = artist.trim();
     const cleanLyrics = lyrics.trim();
@@ -320,11 +345,31 @@ export default function Home() {
       setFormMessage("有效歌词太少，请至少提供两行日语歌词。");
       return;
     }
-    setGeneratedInput({ songTitle: cleanTitle, artist: cleanArtist, level, lyrics: cleanLyrics });
+    const nextInput = { songTitle: cleanTitle, artist: cleanArtist, level, lyrics: cleanLyrics };
+    setIsGenerating(true);
+    setFormMessage("正在生成学习材料，请稍等。");
     setSelectedAnswers({});
     setIsTrainingOpen(false);
     setCurrentQuestionIndex(0);
-    setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+    try {
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextInput),
+      });
+      if (!response.ok) throw new Error("AI generation unavailable");
+      const data = (await response.json()) as GeneratedResult;
+      setGeneratedInput(nextInput);
+      setGeneratedResult(data);
+      setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+    } catch {
+      const localResult = makeLocalResult(cleanLyrics, level);
+      setGeneratedInput(nextInput);
+      setGeneratedResult(localResult);
+      setFormMessage(localResult.note ?? `已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+    } finally {
+      setIsGenerating(false);
+    }
   }
 
   function chooseAnswer(question: string, choice: string) {
@@ -391,9 +436,10 @@ export default function Home() {
               </div>
               <button
                 onClick={confirmGenerate}
-                className="h-11 rounded-md bg-[#24786d] px-4 text-sm font-semibold text-white hover:bg-[#1f695f]"
+                disabled={isGenerating}
+                className="h-11 rounded-md bg-[#24786d] px-4 text-sm font-semibold text-white hover:bg-[#1f695f] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                确认生成学习材料
+                {isGenerating ? "生成中..." : "确认生成学习材料"}
               </button>
             </div>
           </div>
@@ -422,6 +468,11 @@ export default function Home() {
               <p className="mt-2 text-sm leading-6 text-[#64716d]">
                 请在左侧填写歌名、歌手、备考等级和歌词，然后点击“确认生成学习材料”。生成前页面不会自动改动结果。
               </p>
+            </div>
+          ) : null}
+          {hasGenerated && result.note ? (
+            <div className={`rounded-lg border p-3 text-sm leading-6 ${result.mode === "ai" ? "border-[#cfe3d8] bg-[#f1faf4] text-[#2e6040]" : "border-[#ead9a8] bg-[#fff8df] text-[#70551d]"}`}>
+              {result.note}
             </div>
           ) : null}
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
@@ -455,9 +506,9 @@ export default function Home() {
                 <tbody>
                   {result.lines.length ? (
                     result.lines.slice(0, 12).map((line, index) => (
-                      <tr key={`${line}-${index}`}>
-                        <td className="border border-[#e2e8e4] p-3 leading-7">{annotateKana(line)}</td>
-                        <td className="border border-[#e2e8e4] p-3 leading-7 text-[#40504c]">{makeTranslation(line)}</td>
+                      <tr key={`${line.ja}-${index}`}>
+                        <td className="border border-[#e2e8e4] p-3 leading-7">{line.ja}</td>
+                        <td className="border border-[#e2e8e4] p-3 leading-7 text-[#40504c]">{line.zh}</td>
                       </tr>
                     ))
                   ) : (
@@ -473,9 +524,9 @@ export default function Home() {
             <div className="grid gap-3 sm:hidden">
               {result.lines.length ? (
                 result.lines.slice(0, 8).map((line, index) => (
-                  <div key={`${line}-${index}`} className="rounded-md border border-[#e2e8e4] bg-[#fbfcf8] p-3">
-                    <p className="text-sm leading-7">{annotateKana(line)}</p>
-                    <p className="mt-2 border-t border-[#e2e8e4] pt-2 text-sm leading-6 text-[#40504c]">{makeTranslation(line)}</p>
+                  <div key={`${line.ja}-${index}`} className="rounded-md border border-[#e2e8e4] bg-[#fbfcf8] p-3">
+                    <p className="text-sm leading-7">{line.ja}</p>
+                    <p className="mt-2 border-t border-[#e2e8e4] pt-2 text-sm leading-6 text-[#40504c]">{line.zh}</p>
                   </div>
                 ))
               ) : (
