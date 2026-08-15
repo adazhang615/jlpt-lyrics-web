@@ -1,0 +1,687 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+type Level = "N5" | "N4" | "N3" | "N2" | "N1";
+
+type VocabItem = {
+  word: string;
+  kana: string;
+  meaning: string;
+  pos: string;
+  jlpt: Level;
+  usage: string;
+};
+
+type GrammarItem = {
+  pattern: string;
+  jlpt: Level | "N5-N4";
+  explanation: string;
+  example: string;
+};
+
+type Drill = {
+  section: string;
+  question: string;
+  choices: string[];
+  answer: string;
+  explanation: string;
+};
+
+type LyricLine = {
+  ja: string;
+  zh: string;
+};
+
+type GeneratedResult = {
+  lines: LyricLine[];
+  vocab: VocabItem[];
+  grammar: GrammarItem[];
+  drills: Drill[];
+  mode: "ai" | "local";
+  note?: string;
+};
+
+type GeneratedInput = {
+  songTitle: string;
+  artist: string;
+  level: Level;
+  lyrics: string;
+};
+
+const starterLyrics = `君とのラブストーリー
+それは予想通り
+いざ始まればひとり芝居だ
+ずっとそばにいたって
+結局ただの観客だ
+
+グッバイ
+君の運命のヒトは僕じゃない
+辛いけど否めない
+でも離れ難いのさ
+
+それじゃ僕にとって君は何？
+答えは分からない
+分かりたくもないのさ
+「君は綺麗だ」`;
+
+const levelNotes: Record<Level, string> = {
+  N5: "基础词汇、助词、名词句、い形容词否定、Vたい、简单读解。",
+  N4: "动词变化、条件表达、て形组合、常见副词和短文语法。",
+  N3: "复合动词、语气差异、句子组织、主题理解和中短篇读解。",
+  N2: "抽象词、书面表达、让步/强调、段落衔接和观点判断。",
+  N1: "高级词汇、文学比喻、细微语感、复杂长句和综合读解。",
+};
+
+const vocabularyBank: VocabItem[] = [
+  { word: "君", kana: "きみ", meaning: "你", pos: "代词", jlpt: "N5", usage: "亲近语境中的第二人称。" },
+  { word: "僕", kana: "ぼく", meaning: "我", pos: "代词", jlpt: "N5", usage: "男性常用第一人称，也常见于歌词。" },
+  { word: "何", kana: "なに", meaning: "什么", pos: "疑问词", jlpt: "N5", usage: "用于询问对象或内容。" },
+  { word: "人", kana: "ひと", meaning: "人", pos: "名词", jlpt: "N5", usage: "歌词中写作「ヒト」时读音仍是「ひと」。" },
+  { word: "手", kana: "て", meaning: "手", pos: "名词", jlpt: "N5", usage: "常用于「手を繋ぐ」等表达。" },
+  { word: "髪", kana: "かみ", meaning: "头发", pos: "名词", jlpt: "N5", usage: "身体相关基础名词。" },
+  { word: "分かる", kana: "わかる", meaning: "明白；知道", pos: "动词", jlpt: "N5", usage: "否定是「分からない」。" },
+  { word: "悪い", kana: "わるい", meaning: "坏；不好", pos: "い形容词", jlpt: "N5", usage: "否定是「悪くない」。" },
+  { word: "綺麗", kana: "きれい", meaning: "漂亮；干净", pos: "な形容词", jlpt: "N5", usage: "「君は綺麗だ」是基础名词句。" },
+  { word: "もっと", kana: "もっと", meaning: "更加；再", pos: "副词", jlpt: "N5", usage: "修饰形容词、动词或状态。" },
+  { word: "そば", kana: "そば", meaning: "旁边；身边", pos: "名词", jlpt: "N5", usage: "「そばにいる」表示在身边。" },
+  { word: "始まる", kana: "はじまる", meaning: "开始", pos: "动词", jlpt: "N5", usage: "自动词，表示事情开始。" },
+  { word: "続く", kana: "つづく", meaning: "继续", pos: "动词", jlpt: "N4", usage: "用于关系、故事、状态继续。" },
+  { word: "選ぶ", kana: "えらぶ", meaning: "选择", pos: "动词", jlpt: "N4", usage: "「選べたら」是可能/条件相关表达。" },
+  { word: "伝える", kana: "つたえる", meaning: "传达；告诉", pos: "动词", jlpt: "N4", usage: "用于传达心情、消息、想法。" },
+  { word: "慣れる", kana: "なれる", meaning: "习惯", pos: "动词", jlpt: "N4", usage: "「慣れてしまえば」表示如果习惯了。" },
+  { word: "関係", kana: "かんけい", meaning: "关系", pos: "名词", jlpt: "N3", usage: "抽象名词，用于人际关系。" },
+  { word: "感情", kana: "かんじょう", meaning: "感情", pos: "名词", jlpt: "N3", usage: "歌词中与「ない」搭配。" },
+  { word: "価値観", kana: "かちかん", meaning: "价值观", pos: "名词", jlpt: "N2", usage: "抽象词，适合高等级理解。" },
+  { word: "否めない", kana: "いなめない", meaning: "无法否认", pos: "表达", jlpt: "N2", usage: "书面感较强，表示不能否定事实。" },
+  { word: "定め", kana: "さだめ", meaning: "宿命；注定", pos: "名词", jlpt: "N1", usage: "文学色彩强。" },
+];
+
+const grammarBank: GrammarItem[] = [
+  { pattern: "N の N", jlpt: "N5", explanation: "连接两个名词，表示所属、说明或关系。", example: "これは私の本です。" },
+  { pattern: "N は", jlpt: "N5", explanation: "提示主题，也可用于对比。", example: "今日は休みです。" },
+  { pattern: "N じゃない", jlpt: "N5", explanation: "名词句的口语否定，正式形式是「ではない」。", example: "これは私のかばんじゃないです。" },
+  { pattern: "い形容词：Aくない", jlpt: "N5", explanation: "い形容词去掉「い」加「くない」构成否定。", example: "この本は高くないです。" },
+  { pattern: "Vたい / Vたくない", jlpt: "N5", explanation: "表示想做或不想做某事。", example: "水を飲みたいです。" },
+  { pattern: "N も", jlpt: "N5", explanation: "表示“也”，也可列举多个对象。", example: "私も行きます。" },
+  { pattern: "N から", jlpt: "N5", explanation: "表示时间、地点起点或原因。", example: "九時から勉強します。" },
+  { pattern: "Vても", jlpt: "N4", explanation: "表示“即使……也……”。", example: "雨が降っても行きます。" },
+  { pattern: "Vてしまう", jlpt: "N4", explanation: "表示完成或带遗憾语气。", example: "財布を忘れてしまいました。" },
+  { pattern: "N にとって", jlpt: "N5-N4", explanation: "表示“对……来说”，低等级可先作为固定表达理解。", example: "私にとって日本語は大切です。" },
+  { pattern: "N みたいだ", jlpt: "N5-N4", explanation: "表示“像……一样”。", example: "この雲は犬みたいです。" },
+];
+
+const levelOrder: Level[] = ["N5", "N4", "N3", "N2", "N1"];
+
+function normalizeLines(text: string) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .filter((line) => !/^[a-zA-Z\s'"!?.,:-]+$/.test(line))
+    .slice(0, 80);
+}
+
+function isAllowedLevel(itemLevel: string, target: Level) {
+  const targetIndex = levelOrder.indexOf(target);
+  if (itemLevel === "N5-N4") return target === "N5" || target === "N4";
+  const itemIndex = levelOrder.indexOf(itemLevel as Level);
+  return itemIndex >= 0 && itemIndex <= targetIndex;
+}
+
+function extractVocabulary(lines: string[], level: Level) {
+  const text = lines.join("\n");
+  return vocabularyBank
+    .filter((item) => isAllowedLevel(item.jlpt, level) && text.includes(item.word))
+    .slice(0, level === "N5" ? 14 : 20);
+}
+
+function extractGrammar(lines: string[], level: Level) {
+  const text = lines.join("\n");
+  const hits = grammarBank.filter((item) => {
+    if (!isAllowedLevel(item.jlpt, level)) return false;
+    if (item.pattern.includes("じゃない")) return text.includes("じゃない") || text.includes("ではない");
+    if (item.pattern.includes("Vたい")) return text.includes("たい") || text.includes("たくない");
+    if (item.pattern.includes("Aくない")) return text.includes("くない");
+    if (item.pattern.includes("ても")) return text.includes("ても");
+    if (item.pattern.includes("にとって")) return text.includes("にとって");
+    if (item.pattern.includes("みたい")) return text.includes("みたい");
+    return true;
+  });
+  return hits.slice(0, level === "N5" ? 8 : 12);
+}
+
+function makeTranslation(line: string) {
+  const fragments: Array<[RegExp, string]> = [
+    [/君/g, "你"],
+    [/僕/g, "我"],
+    [/綺麗/g, "美丽"],
+    [/分からない/g, "不知道"],
+    [/悪くない/g, "不坏"],
+    [/愛/g, "爱"],
+    [/手/g, "手"],
+    [/髪/g, "头发"],
+    [/何/g, "什么"],
+    [/グッバイ/g, "再见"],
+  ];
+  const hit = fragments.find(([pattern]) => pattern.test(line));
+  if (!hit) return "（待润色）" + line;
+  return line.replace(hit[0], hit[1]);
+}
+
+function annotateKana(line: string) {
+  const annotations: Array<[string, string]> = [
+    ["君", "君（きみ）"],
+    ["僕", "僕（ぼく）"],
+    ["運命", "運命（うんめい）"],
+    ["辛い", "辛（つら）い"],
+    ["髪", "髪（かみ）"],
+    ["触れた", "触（ふ）れた"],
+    ["答え", "答（こた）え"],
+    ["分からない", "分（わ）からない"],
+    ["綺麗", "綺麗（きれい）"],
+    ["誰", "誰（だれ）"],
+    ["飛行機", "飛行機（ひこうき）"],
+    ["窓", "窓（まど）"],
+    ["街", "街（まち）"],
+    ["手", "手（て）"],
+    ["悪くない", "悪（わる）くない"],
+  ];
+  return annotations.reduce((value, [from, to]) => value.replaceAll(from, to), line);
+}
+
+function generateDrills(vocab: VocabItem[], grammar: GrammarItem[], level: Level): Drill[] {
+  const first = vocab[0] ?? vocabularyBank[0];
+  const second = vocab[1] ?? vocabularyBank[1];
+  const grammarItem = grammar[0] ?? grammarBank[0];
+  const vocabHints = [first, second]
+    .filter((item, index, array) => array.findIndex((candidate) => candidate.word === item.word) === index)
+    .map((item) => `${item.word}（${item.kana}）：${item.meaning}`)
+    .join("；");
+  return [
+    {
+      section: `${level} 文字・词汇`,
+      question: `「${first.word}」的正确读音是？`,
+      choices: [first.kana, second.kana, "あした", "がっこう"],
+      answer: first.kana,
+      explanation: `读音题要先看汉字对应的固定读法。${vocabHints}；あした：明天；がっこう：学校。`,
+    },
+    {
+      section: `${level} 文字・词汇`,
+      question: `「${second.word}」最接近的中文意思是？`,
+      choices: [second.meaning, first.meaning, "学校", "昨天"],
+      answer: second.meaning,
+      explanation: `词义题看歌词语境和基础义。${vocabHints}；学校：学校；昨天：昨日（きのう）。`,
+    },
+    {
+      section: `${level} 语法`,
+      question: `下面哪一项适合表达「${grammarItem.pattern}」？`,
+      choices: [grammarItem.example, "これは本をです。", "私に行きますを。", "昨日は食べるたいです。"],
+      answer: grammarItem.example,
+      explanation: `正确句符合「${grammarItem.pattern}」。其他选项的问题：これは本をです 的「を」不能接在名词谓语前；私に行きますを 的助词顺序混乱；昨日は食べるたいです 应改为「食べたい」，たい 前接动词ます形词干。`,
+    },
+    {
+      section: `${level} 读解`,
+      question: "短文：私は友達と歌を聞きました。歌は少し悲しいですが、とてもきれいでした。问：歌はどうでしたか。",
+      choices: ["少し悲しくて、きれいでした。", "とても暑かったです。", "学校にありました。", "名前を書きました。"],
+      answer: "少し悲しくて、きれいでした。",
+      explanation: "短文中直接出现「少し悲しいですが、とてもきれいでした」，所以要选同时包含“有点悲伤”和“很美”的选项。其他选项分别误读成天气、地点或写名字。",
+    },
+  ];
+}
+
+function makeLocalResult(lyrics: string, level: Level): GeneratedResult {
+  const rawLines = normalizeLines(lyrics);
+  const vocab = extractVocabulary(rawLines, level);
+  const grammar = extractGrammar(rawLines, level);
+  return {
+    lines: rawLines.map((line) => ({ ja: annotateKana(line), zh: makeTranslation(line) })),
+    vocab,
+    grammar,
+    drills: generateDrills(vocab, grammar, level),
+    mode: "local",
+    note: "当前是本地演示模式，只能命中内置小词库；配置 AI 后可换歌生成完整翻译、词汇和语法。",
+  };
+}
+
+function describeGenerationError(payload: unknown) {
+  if (typeof payload !== "object" || payload === null) {
+    return "AI 生成暂时失败，已切换到本地演示模式。";
+  }
+  const code = (payload as { code?: unknown }).code;
+  const detail = (payload as { detail?: unknown }).detail;
+  if (code === "insufficient_quota") {
+    return "AI 生成失败：当前 OpenAI API 额度或账单不可用。已暂时切换到本地演示模式。";
+  }
+  if (code === "invalid_api_key") {
+    return "AI 生成失败：OpenAI API Key 无效。已暂时切换到本地演示模式。";
+  }
+  if (typeof detail === "string" && detail) {
+    return `AI 生成失败：${detail} 已暂时切换到本地演示模式。`;
+  }
+  return "AI 生成暂时失败，已切换到本地演示模式。";
+}
+
+function htmlEscape(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function download(filename: string, content: string, type: string) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function makeWordDoc(title: string, body: string) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${htmlEscape(title)}</title><style>body{font-family:Arial,'Yu Gothic',sans-serif;line-height:1.55;color:#17202a}h1{font-size:24px}h2{font-size:18px;margin-top:24px}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #d7dee8;padding:8px;vertical-align:top}th{background:#edf4f7}</style></head><body>${body}</body></html>`;
+}
+
+export default function Home() {
+  const [songTitle, setSongTitle] = useState("Pretender");
+  const [artist, setArtist] = useState("Official髭男dism");
+  const [level, setLevel] = useState<Level>("N5");
+  const [lyrics, setLyrics] = useState(starterLyrics);
+  const [generatedInput, setGeneratedInput] = useState<GeneratedInput | null>(null);
+  const [generatedResult, setGeneratedResult] = useState<GeneratedResult | null>(null);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
+  const [isTrainingOpen, setIsTrainingOpen] = useState(false);
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [formMessage, setFormMessage] = useState("填写完成后点击确认生成，右侧才会更新学习材料。");
+
+  const generatedTitle = generatedInput?.songTitle ?? "";
+  const generatedArtist = generatedInput?.artist ?? "";
+  const generatedLevel = generatedInput?.level ?? level;
+
+  const result = useMemo(() => {
+    return generatedResult ?? { lines: [], vocab: [], grammar: [], drills: [], mode: "local" as const };
+  }, [generatedResult]);
+
+  const handoutHtml = useMemo(() => {
+    const lyricRows = result.lines
+      .map((line) => `<tr><td>${htmlEscape(line.ja)}</td><td>${htmlEscape(line.zh)}</td></tr>`)
+      .join("");
+    const vocabRows = result.vocab
+      .map((item) => `<tr><td>${item.word}</td><td>${item.kana}</td><td>${item.meaning}</td><td>${item.pos}</td><td>${item.jlpt}</td><td>${item.usage}</td></tr>`)
+      .join("");
+    const grammarRows = result.grammar
+      .map((item) => `<tr><td>${item.pattern}</td><td>${item.jlpt}</td><td>${item.explanation}</td><td>${item.example}</td></tr>`)
+      .join("");
+    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 歌词学习讲义</h1><h2>歌词对照</h2><table><thead><tr><th>日语</th><th>中文学习译文</th></tr></thead><tbody>${lyricRows}</tbody></table><h2>生词表</h2><table><thead><tr><th>单词</th><th>假名</th><th>中文</th><th>词性</th><th>JLPT</th><th>用法</th></tr></thead><tbody>${vocabRows}</tbody></table><h2>语法点</h2><table><thead><tr><th>语法</th><th>等级</th><th>讲解</th><th>例句</th></tr></thead><tbody>${grammarRows}</tbody></table>`;
+  }, [generatedArtist, generatedLevel, generatedTitle, result.grammar, result.lines, result.vocab]);
+
+  const drillHtml = useMemo(() => {
+    const rows = result.drills
+      .map((item, index) => `<tr><td>${index + 1}</td><td>${item.section}</td><td>${htmlEscape(item.question)}</td><td>${item.choices.map(htmlEscape).join("<br>")}</td><td>${htmlEscape(item.answer)}</td><td>${htmlEscape(item.explanation)}</td></tr>`)
+      .join("");
+    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 应试训练</h1><table><thead><tr><th>No.</th><th>题型</th><th>题干</th><th>选项</th><th>答案</th><th>简析</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }, [generatedArtist, generatedLevel, generatedTitle, result.drills]);
+
+  const exportPayload = {
+    song_title: generatedTitle,
+    artist: generatedArtist,
+    target_level: generatedLevel,
+    lyrics: result.lines,
+    vocabulary: result.vocab,
+    grammar: result.grammar,
+    drills: result.drills,
+  };
+
+  const hasGenerated = Boolean(generatedInput);
+  const hasJapaneseText = /[\u3040-\u30ff\u3400-\u9fff]/.test(lyrics);
+  const isDirty = Boolean(
+    generatedInput &&
+      (generatedInput.songTitle !== songTitle ||
+        generatedInput.artist !== artist ||
+        generatedInput.level !== level ||
+        generatedInput.lyrics !== lyrics),
+  );
+  const answeredCount = result.drills.filter((item) => selectedAnswers[item.question]).length;
+  const correctCount = result.drills.filter((item) => selectedAnswers[item.question] === item.answer).length;
+  const accuracy = answeredCount ? Math.round((correctCount / answeredCount) * 100) : 0;
+  const currentQuestion = result.drills[currentQuestionIndex] ?? result.drills[0];
+  const selectedCurrentAnswer = currentQuestion ? selectedAnswers[currentQuestion.question] : "";
+
+  async function confirmGenerate() {
+    const cleanTitle = songTitle.trim();
+    const cleanArtist = artist.trim();
+    const cleanLyrics = lyrics.trim();
+    if (!cleanTitle || !cleanArtist || !cleanLyrics) {
+      setFormMessage("请先填好歌名、歌手和歌词。");
+      return;
+    }
+    if (!/[\u3040-\u30ff\u3400-\u9fff]/.test(cleanLyrics)) {
+      setFormMessage("歌词里没有检测到日文，请确认粘贴的是日语歌词原文。");
+      return;
+    }
+    const lines = normalizeLines(cleanLyrics);
+    if (lines.length < 2) {
+      setFormMessage("有效歌词太少，请至少提供两行日语歌词。");
+      return;
+    }
+    const nextInput = { songTitle: cleanTitle, artist: cleanArtist, level, lyrics: cleanLyrics };
+    setIsGenerating(true);
+    setFormMessage("正在生成学习材料，请稍等。");
+    setSelectedAnswers({});
+    setIsTrainingOpen(false);
+    setCurrentQuestionIndex(0);
+    try {
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextInput),
+      });
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => ({}));
+        throw new Error(describeGenerationError(errorPayload));
+      }
+      const data = (await response.json()) as GeneratedResult;
+      setGeneratedInput(nextInput);
+      setGeneratedResult(data);
+      setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+    } catch (error) {
+      const localResult = makeLocalResult(cleanLyrics, level);
+      const message = error instanceof Error ? error.message : localResult.note;
+      setGeneratedInput(nextInput);
+      setGeneratedResult({ ...localResult, note: message ?? localResult.note });
+      setFormMessage(message ?? localResult.note ?? `已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+    } finally {
+      setIsGenerating(false);
+    }
+  }
+
+  function chooseAnswer(question: string, choice: string) {
+    setSelectedAnswers((current) => ({ ...current, [question]: choice }));
+  }
+
+  function resetQuiz() {
+    setSelectedAnswers({});
+    setCurrentQuestionIndex(0);
+  }
+
+  return (
+    <main className="min-h-screen bg-[#f7f8f3] text-[#182026]">
+      <section className="border-b border-[#d8dfd2] bg-[#fbfcf7]">
+        <div className="mx-auto grid max-w-7xl gap-4 px-4 py-5 sm:gap-6 sm:px-5 sm:py-6 lg:grid-cols-[1fr_1.4fr] lg:px-8">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#5e6b52] sm:text-sm">JLPT Lyrics Lab</p>
+            <h1 className="mt-2 text-2xl font-semibold leading-tight tracking-normal text-[#182026] sm:mt-3 sm:text-3xl md:text-5xl">
+              把日语歌变成一套可练的 JLPT 材料
+            </h1>
+          </div>
+          <div className="grid content-end gap-3 text-sm leading-6 text-[#4d5a58] md:text-base">
+            <p>
+              当前版本适合先验证需求：不自动抓歌词，不做听力模拟，不要求默写整首歌。用户提供歌词后，网页会按目标等级生成讲义和书面题型预览。
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {["按等级", "讲义预览", "应试训练", "Word 下载", "版权友好"].map((item) => (
+                <span key={item} className="rounded-full border border-[#ccd7ce] bg-white px-2.5 py-1 text-xs text-[#2b3937] sm:px-3 sm:text-sm">
+                  {item}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="mx-auto grid max-w-7xl gap-4 px-3 py-4 sm:gap-5 sm:px-5 sm:py-5 lg:grid-cols-[430px_1fr] lg:px-8">
+        <aside className="space-y-4">
+          <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 shadow-sm sm:p-4">
+            <div className="grid gap-3">
+              <label className="grid gap-1 text-sm font-medium">
+                歌名
+                <input value={songTitle} onChange={(event) => setSongTitle(event.target.value)} className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
+              </label>
+              <label className="grid gap-1 text-sm font-medium">
+                歌手
+                <input value={artist} onChange={(event) => setArtist(event.target.value)} className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
+              </label>
+              <label className="grid gap-1 text-sm font-medium">
+                备考等级
+                <select value={level} onChange={(event) => setLevel(event.target.value as Level)} className="h-11 rounded-md border border-[#cbd5cf] bg-white px-3 outline-none focus:border-[#24786d]">
+                  {levelOrder.map((item) => (
+                    <option key={item}>{item}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-1 text-sm font-medium">
+                歌词
+                <textarea value={lyrics} onChange={(event) => setLyrics(event.target.value)} className="min-h-56 resize-y rounded-md border border-[#cbd5cf] p-3 leading-6 outline-none focus:border-[#24786d] sm:min-h-80" />
+              </label>
+              <div className="rounded-md bg-[#f4f7ef] px-3 py-2 text-sm leading-6 text-[#42514d]">
+                <p>{isDirty ? "输入内容已经变动，请重新点击确认生成，右侧材料才会更新。" : formMessage}</p>
+                {!hasJapaneseText ? <p className="mt-1 text-[#9a3327]">提示：当前歌词未检测到日文字符。</p> : null}
+              </div>
+              <button
+                onClick={confirmGenerate}
+                disabled={isGenerating}
+                className="h-11 rounded-md bg-[#24786d] px-4 text-sm font-semibold text-white hover:bg-[#1f695f] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isGenerating ? "生成中..." : "确认生成学习材料"}
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#d8dfd2] bg-[#20312e] p-3 text-white shadow-sm sm:p-4">
+            <p className="text-sm font-semibold">{level} 生成策略</p>
+            <p className="mt-2 text-sm leading-6 text-[#dfe9e4]">{levelNotes[level]}</p>
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_handout.doc`, makeWordDoc("handout", handoutHtml), "application/msword")} className="h-10 rounded-md bg-[#f2c14e] px-3 text-sm font-semibold text-[#1e251f] disabled:cursor-not-allowed disabled:opacity-45">
+                下载讲义
+              </button>
+              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_drill.doc`, makeWordDoc("drill", drillHtml), "application/msword")} className="h-10 rounded-md bg-[#9fd5c6] px-3 text-sm font-semibold text-[#162422] disabled:cursor-not-allowed disabled:opacity-45">
+                下载练习
+              </button>
+              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}.json`, JSON.stringify(exportPayload, null, 2), "application/json")} className="h-10 rounded-md border border-[#71837d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-2">
+                导出 JSON
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <section className="grid gap-5">
+          {!hasGenerated ? (
+            <div className="rounded-lg border border-dashed border-[#b8c8bf] bg-white p-8 text-center">
+              <p className="text-lg font-semibold text-[#24312e]">还没有生成材料</p>
+              <p className="mt-2 text-sm leading-6 text-[#64716d]">
+                请在左侧填写歌名、歌手、备考等级和歌词，然后点击“确认生成学习材料”。生成前页面不会自动改动结果。
+              </p>
+            </div>
+          ) : null}
+          {hasGenerated && result.note ? (
+            <div className={`rounded-lg border p-3 text-sm leading-6 ${result.mode === "ai" ? "border-[#cfe3d8] bg-[#f1faf4] text-[#2e6040]" : "border-[#ead9a8] bg-[#fff8df] text-[#70551d]"}`}>
+              {result.note}
+            </div>
+          ) : null}
+          <div className="grid grid-cols-3 gap-2 sm:gap-4">
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <p className="text-sm text-[#64716d]">歌词行数</p>
+              <p className="mt-1 text-2xl font-semibold sm:mt-2 sm:text-3xl">{result.lines.length}</p>
+            </div>
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <p className="text-sm text-[#64716d]">词汇候选</p>
+              <p className="mt-1 text-2xl font-semibold sm:mt-2 sm:text-3xl">{result.vocab.length}</p>
+            </div>
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <p className="text-sm text-[#64716d]">题目预览</p>
+              <p className="mt-1 text-2xl font-semibold sm:mt-2 sm:text-3xl">{result.drills.length}</p>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+            <div className="mb-3 grid gap-1 sm:flex sm:items-center sm:justify-between sm:gap-3">
+              <h2 className="text-lg font-semibold sm:text-xl">歌词学习讲义预览</h2>
+              <span className="text-sm text-[#64716d]">{hasGenerated ? `${generatedTitle} / ${generatedArtist}` : "等待生成"}</span>
+            </div>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full min-w-[720px] border-collapse text-sm">
+                <thead>
+                  <tr className="bg-[#edf4f1] text-left">
+                    <th className="border border-[#d9e2dd] p-3">日语歌词</th>
+                    <th className="border border-[#d9e2dd] p-3">中文学习译文</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.lines.length ? (
+                    result.lines.slice(0, 12).map((line, index) => (
+                      <tr key={`${line.ja}-${index}`}>
+                        <td className="border border-[#e2e8e4] p-3 leading-7">{line.ja}</td>
+                        <td className="border border-[#e2e8e4] p-3 leading-7 text-[#40504c]">{line.zh}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td className="border border-[#e2e8e4] p-4 text-[#64716d]" colSpan={2}>
+                        点击确认生成后，这里会显示日中对照讲义。
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="grid gap-3 sm:hidden">
+              {result.lines.length ? (
+                result.lines.slice(0, 8).map((line, index) => (
+                  <div key={`${line.ja}-${index}`} className="rounded-md border border-[#e2e8e4] bg-[#fbfcf8] p-3">
+                    <p className="text-sm leading-7">{line.ja}</p>
+                    <p className="mt-2 border-t border-[#e2e8e4] pt-2 text-sm leading-6 text-[#40504c]">{line.zh}</p>
+                  </div>
+                ))
+              ) : (
+                <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">点击确认生成后，这里会显示日中对照讲义。</p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-5 xl:grid-cols-2">
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <h2 className="text-lg font-semibold sm:text-xl">生词表</h2>
+              <div className="mt-3 grid gap-2">
+                {result.vocab.length ? result.vocab.map((item) => (
+                  <div key={item.word} className="rounded-md border border-[#e1e7e3] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold">{item.word} <span className="text-sm font-normal text-[#66746f]">{item.kana}</span></p>
+                      <span className="rounded-full bg-[#eef6df] px-2 py-1 text-xs font-semibold text-[#4e6626]">{item.jlpt}</span>
+                    </div>
+                    <p className="mt-1 text-sm text-[#42514d]">{item.meaning} · {item.pos}</p>
+                    <p className="mt-1 text-sm text-[#697672]">{item.usage}</p>
+                  </div>
+                )) : <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">生成后会显示从歌词中命中的目标等级词汇。</p>}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-lg font-semibold sm:text-xl">交互式应试训练</h2>
+                  <p className="mt-1 text-sm text-[#64716d]">
+                    已答 {answeredCount}/{result.drills.length} · 正确 {correctCount} · 正确率 {accuracy}%
+                  </p>
+                </div>
+                <button
+                  onClick={resetQuiz}
+                  disabled={!hasGenerated}
+                  className="h-9 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] hover:bg-[#f3f5ef] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
+                >
+                  重做
+                </button>
+              </div>
+              <div className="mt-4">
+                {!isTrainingOpen ? (
+                  <div className="rounded-md bg-[#f7f8f3] p-4 sm:p-5">
+                    <p className="text-sm leading-6 text-[#53615d]">
+                      生成后进入训练模式，系统会按卡片逐题显示，避免题目和答案一次性铺满页面。
+                    </p>
+                    <button
+                      disabled={!hasGenerated}
+                      onClick={() => {
+                        setIsTrainingOpen(true);
+                        setCurrentQuestionIndex(0);
+                      }}
+                      className="mt-4 h-11 w-full rounded-md bg-[#24786d] px-4 text-sm font-semibold text-white hover:bg-[#1f695f] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      进入训练
+                    </button>
+                  </div>
+                ) : currentQuestion ? (
+                  <div className="rounded-lg border border-[#dfe7e2] bg-[#fbfcf8] p-3 sm:p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#64716d]">{currentQuestion.section}</p>
+                      <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#53615d]">
+                        {currentQuestionIndex + 1} / {result.drills.length}
+                      </span>
+                    </div>
+                    <div className="mt-3 h-2 rounded-full bg-[#e1e8e3]">
+                      <div
+                        className="h-2 rounded-full bg-[#24786d]"
+                        style={{ width: `${((currentQuestionIndex + 1) / result.drills.length) * 100}%` }}
+                      />
+                    </div>
+                    <p className="mt-4 text-base font-semibold leading-7 sm:mt-5 sm:text-lg sm:leading-8">{currentQuestion.question}</p>
+                    <div className="mt-4 grid gap-2 sm:mt-5 sm:gap-3">
+                      {currentQuestion.choices.map((choice) => {
+                        const hasAnswered = Boolean(selectedCurrentAnswer);
+                        const isSelected = selectedCurrentAnswer === choice;
+                        const isCorrect = currentQuestion.answer === choice;
+                        const stateClass = !hasAnswered
+                          ? "border-[#dfe5df] bg-white hover:border-[#7ca99c] hover:bg-[#eef8f4]"
+                          : isCorrect
+                            ? "border-[#60a56f] bg-[#eaf7ed] text-[#245b30]"
+                            : isSelected
+                              ? "border-[#d46b5c] bg-[#fff0ed] text-[#8d2d20]"
+                              : "border-[#e2e8e4] bg-white text-[#74807c]";
+                        return (
+                          <button
+                            key={choice}
+                            onClick={() => chooseAnswer(currentQuestion.question, choice)}
+                            className={`min-h-12 rounded-md border px-3 py-3 text-left text-sm font-medium leading-6 transition sm:px-4 ${stateClass}`}
+                          >
+                            {choice}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {selectedCurrentAnswer ? (
+                      <div className="mt-4 rounded-md bg-white px-3 py-2 text-sm">
+                        <p className={selectedCurrentAnswer === currentQuestion.answer ? "font-semibold text-[#247343]" : "font-semibold text-[#9a3327]"}>
+                          {selectedCurrentAnswer === currentQuestion.answer ? "回答正确" : "回答错误"}
+                        </p>
+                        <p className="mt-1 leading-6 text-[#40504c]">简析：{currentQuestion.explanation}</p>
+                      </div>
+                    ) : null}
+                    <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-5">
+                      <button
+                        onClick={() => setCurrentQuestionIndex((value) => Math.max(0, value - 1))}
+                        disabled={currentQuestionIndex === 0}
+                        className="h-10 rounded-md border border-[#cbd5cf] px-2 text-xs font-semibold text-[#2f3d39] disabled:cursor-not-allowed disabled:opacity-45 sm:px-3 sm:text-sm"
+                      >
+                        上一题
+                      </button>
+                      <button
+                        onClick={() => setIsTrainingOpen(false)}
+                        className="h-10 rounded-md border border-[#cbd5cf] px-2 text-xs font-semibold text-[#2f3d39] sm:px-3 sm:text-sm"
+                      >
+                        收起
+                      </button>
+                      <button
+                        onClick={() => setCurrentQuestionIndex((value) => Math.min(result.drills.length - 1, value + 1))}
+                        disabled={currentQuestionIndex === result.drills.length - 1}
+                        className="h-10 rounded-md bg-[#24786d] px-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 sm:px-3 sm:text-sm"
+                      >
+                        下一题
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+  );
+}
