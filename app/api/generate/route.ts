@@ -9,6 +9,11 @@ type GenerateRequest = {
 
 const levels = new Set(["N5", "N4", "N3", "N2", "N1"]);
 
+function responsesEndpoint() {
+  const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com").replace(/\/+$/, "");
+  return baseUrl.endsWith("/v1") ? `${baseUrl}/responses` : `${baseUrl}/v1/responses`;
+}
+
 const schema = {
   type: "object",
   additionalProperties: false,
@@ -123,7 +128,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
+  const response = await fetch(responsesEndpoint(), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
