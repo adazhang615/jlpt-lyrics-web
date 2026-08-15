@@ -339,10 +339,10 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-[#f7f8f3] text-[#182026]">
       <section className="border-b border-[#d8dfd2] bg-[#fbfcf7]">
-        <div className="mx-auto grid max-w-7xl gap-6 px-5 py-6 lg:grid-cols-[1fr_1.4fr] lg:px-8">
+        <div className="mx-auto grid max-w-7xl gap-4 px-4 py-5 sm:gap-6 sm:px-5 sm:py-6 lg:grid-cols-[1fr_1.4fr] lg:px-8">
           <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-[#5e6b52]">JLPT Lyrics Lab</p>
-            <h1 className="mt-3 text-3xl font-semibold tracking-normal text-[#182026] md:text-5xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#5e6b52] sm:text-sm">JLPT Lyrics Lab</p>
+            <h1 className="mt-2 text-2xl font-semibold leading-tight tracking-normal text-[#182026] sm:mt-3 sm:text-3xl md:text-5xl">
               把日语歌变成一套可练的 JLPT 材料
             </h1>
           </div>
@@ -352,7 +352,7 @@ export default function Home() {
             </p>
             <div className="flex flex-wrap gap-2">
               {["按等级", "讲义预览", "应试训练", "Word 下载", "版权友好"].map((item) => (
-                <span key={item} className="rounded-full border border-[#ccd7ce] bg-white px-3 py-1 text-sm text-[#2b3937]">
+                <span key={item} className="rounded-full border border-[#ccd7ce] bg-white px-2.5 py-1 text-xs text-[#2b3937] sm:px-3 sm:text-sm">
                   {item}
                 </span>
               ))}
@@ -361,9 +361,9 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="mx-auto grid max-w-7xl gap-5 px-5 py-5 lg:grid-cols-[430px_1fr] lg:px-8">
+      <section className="mx-auto grid max-w-7xl gap-4 px-3 py-4 sm:gap-5 sm:px-5 sm:py-5 lg:grid-cols-[430px_1fr] lg:px-8">
         <aside className="space-y-4">
-          <div className="rounded-lg border border-[#d8dfd2] bg-white p-4 shadow-sm">
+          <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 shadow-sm sm:p-4">
             <div className="grid gap-3">
               <label className="grid gap-1 text-sm font-medium">
                 歌名
@@ -383,7 +383,7 @@ export default function Home() {
               </label>
               <label className="grid gap-1 text-sm font-medium">
                 歌词
-                <textarea value={lyrics} onChange={(event) => setLyrics(event.target.value)} className="min-h-80 resize-y rounded-md border border-[#cbd5cf] p-3 leading-6 outline-none focus:border-[#24786d]" />
+                <textarea value={lyrics} onChange={(event) => setLyrics(event.target.value)} className="min-h-56 resize-y rounded-md border border-[#cbd5cf] p-3 leading-6 outline-none focus:border-[#24786d] sm:min-h-80" />
               </label>
               <div className="rounded-md bg-[#f4f7ef] px-3 py-2 text-sm leading-6 text-[#42514d]">
                 <p>{isDirty ? "输入内容已经变动，请重新点击确认生成，右侧材料才会更新。" : formMessage}</p>
@@ -398,17 +398,17 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#d8dfd2] bg-[#20312e] p-4 text-white shadow-sm">
+          <div className="rounded-lg border border-[#d8dfd2] bg-[#20312e] p-3 text-white shadow-sm sm:p-4">
             <p className="text-sm font-semibold">{level} 生成策略</p>
             <p className="mt-2 text-sm leading-6 text-[#dfe9e4]">{levelNotes[level]}</p>
-            <div className="mt-4 grid grid-cols-2 gap-2">
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_handout.doc`, makeWordDoc("handout", handoutHtml), "application/msword")} className="h-10 rounded-md bg-[#f2c14e] px-3 text-sm font-semibold text-[#1e251f] disabled:cursor-not-allowed disabled:opacity-45">
                 下载讲义
               </button>
               <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_drill.doc`, makeWordDoc("drill", drillHtml), "application/msword")} className="h-10 rounded-md bg-[#9fd5c6] px-3 text-sm font-semibold text-[#162422] disabled:cursor-not-allowed disabled:opacity-45">
                 下载练习
               </button>
-              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}.json`, JSON.stringify(exportPayload, null, 2), "application/json")} className="col-span-2 h-10 rounded-md border border-[#71837d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45">
+              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}.json`, JSON.stringify(exportPayload, null, 2), "application/json")} className="h-10 rounded-md border border-[#71837d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-2">
                 导出 JSON
               </button>
             </div>
@@ -424,27 +424,27 @@ export default function Home() {
               </p>
             </div>
           ) : null}
-          <div className="grid gap-4 md:grid-cols-3">
-            <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
+          <div className="grid grid-cols-3 gap-2 sm:gap-4">
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
               <p className="text-sm text-[#64716d]">歌词行数</p>
-              <p className="mt-2 text-3xl font-semibold">{result.lines.length}</p>
+              <p className="mt-1 text-2xl font-semibold sm:mt-2 sm:text-3xl">{result.lines.length}</p>
             </div>
-            <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
               <p className="text-sm text-[#64716d]">词汇候选</p>
-              <p className="mt-2 text-3xl font-semibold">{result.vocab.length}</p>
+              <p className="mt-1 text-2xl font-semibold sm:mt-2 sm:text-3xl">{result.vocab.length}</p>
             </div>
-            <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
               <p className="text-sm text-[#64716d]">题目预览</p>
-              <p className="mt-2 text-3xl font-semibold">{result.drills.length}</p>
+              <p className="mt-1 text-2xl font-semibold sm:mt-2 sm:text-3xl">{result.drills.length}</p>
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="text-xl font-semibold">歌词学习讲义预览</h2>
+          <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+            <div className="mb-3 grid gap-1 sm:flex sm:items-center sm:justify-between sm:gap-3">
+              <h2 className="text-lg font-semibold sm:text-xl">歌词学习讲义预览</h2>
               <span className="text-sm text-[#64716d]">{hasGenerated ? `${generatedTitle} / ${generatedArtist}` : "等待生成"}</span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="hidden overflow-x-auto sm:block">
               <table className="w-full min-w-[720px] border-collapse text-sm">
                 <thead>
                   <tr className="bg-[#edf4f1] text-left">
@@ -470,11 +470,23 @@ export default function Home() {
                 </tbody>
               </table>
             </div>
+            <div className="grid gap-3 sm:hidden">
+              {result.lines.length ? (
+                result.lines.slice(0, 8).map((line, index) => (
+                  <div key={`${line}-${index}`} className="rounded-md border border-[#e2e8e4] bg-[#fbfcf8] p-3">
+                    <p className="text-sm leading-7">{annotateKana(line)}</p>
+                    <p className="mt-2 border-t border-[#e2e8e4] pt-2 text-sm leading-6 text-[#40504c]">{makeTranslation(line)}</p>
+                  </div>
+                ))
+              ) : (
+                <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">点击确认生成后，这里会显示日中对照讲义。</p>
+              )}
+            </div>
           </div>
 
           <div className="grid gap-5 xl:grid-cols-2">
-            <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
-              <h2 className="text-xl font-semibold">生词表</h2>
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <h2 className="text-lg font-semibold sm:text-xl">生词表</h2>
               <div className="mt-3 grid gap-2">
                 {result.vocab.length ? result.vocab.map((item) => (
                   <div key={item.word} className="rounded-md border border-[#e1e7e3] p-3">
@@ -489,10 +501,10 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-xl font-semibold">交互式应试训练</h2>
+                  <h2 className="text-lg font-semibold sm:text-xl">交互式应试训练</h2>
                   <p className="mt-1 text-sm text-[#64716d]">
                     已答 {answeredCount}/{result.drills.length} · 正确 {correctCount} · 正确率 {accuracy}%
                   </p>
@@ -500,14 +512,14 @@ export default function Home() {
                 <button
                   onClick={resetQuiz}
                   disabled={!hasGenerated}
-                  className="h-9 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] hover:bg-[#f3f5ef]"
+                  className="h-9 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] hover:bg-[#f3f5ef] disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto"
                 >
                   重做
                 </button>
               </div>
               <div className="mt-4">
                 {!isTrainingOpen ? (
-                  <div className="rounded-md bg-[#f7f8f3] p-5">
+                  <div className="rounded-md bg-[#f7f8f3] p-4 sm:p-5">
                     <p className="text-sm leading-6 text-[#53615d]">
                       生成后进入训练模式，系统会按卡片逐题显示，避免题目和答案一次性铺满页面。
                     </p>
@@ -523,7 +535,7 @@ export default function Home() {
                     </button>
                   </div>
                 ) : currentQuestion ? (
-                  <div className="rounded-lg border border-[#dfe7e2] bg-[#fbfcf8] p-4">
+                  <div className="rounded-lg border border-[#dfe7e2] bg-[#fbfcf8] p-3 sm:p-4">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#64716d]">{currentQuestion.section}</p>
                       <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#53615d]">
@@ -536,8 +548,8 @@ export default function Home() {
                         style={{ width: `${((currentQuestionIndex + 1) / result.drills.length) * 100}%` }}
                       />
                     </div>
-                    <p className="mt-5 text-lg font-semibold leading-8">{currentQuestion.question}</p>
-                    <div className="mt-5 grid gap-3">
+                    <p className="mt-4 text-base font-semibold leading-7 sm:mt-5 sm:text-lg sm:leading-8">{currentQuestion.question}</p>
+                    <div className="mt-4 grid gap-2 sm:mt-5 sm:gap-3">
                       {currentQuestion.choices.map((choice) => {
                         const hasAnswered = Boolean(selectedCurrentAnswer);
                         const isSelected = selectedCurrentAnswer === choice;
@@ -553,7 +565,7 @@ export default function Home() {
                           <button
                             key={choice}
                             onClick={() => chooseAnswer(currentQuestion.question, choice)}
-                            className={`min-h-12 rounded-md border px-4 py-3 text-left text-sm font-medium transition ${stateClass}`}
+                            className={`min-h-12 rounded-md border px-3 py-3 text-left text-sm font-medium leading-6 transition sm:px-4 ${stateClass}`}
                           >
                             {choice}
                           </button>
@@ -568,24 +580,24 @@ export default function Home() {
                         <p className="mt-1 leading-6 text-[#40504c]">简析：{currentQuestion.explanation}</p>
                       </div>
                     ) : null}
-                    <div className="mt-5 grid grid-cols-3 gap-2">
+                    <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-5">
                       <button
                         onClick={() => setCurrentQuestionIndex((value) => Math.max(0, value - 1))}
                         disabled={currentQuestionIndex === 0}
-                        className="h-10 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] disabled:cursor-not-allowed disabled:opacity-45"
+                        className="h-10 rounded-md border border-[#cbd5cf] px-2 text-xs font-semibold text-[#2f3d39] disabled:cursor-not-allowed disabled:opacity-45 sm:px-3 sm:text-sm"
                       >
                         上一题
                       </button>
                       <button
                         onClick={() => setIsTrainingOpen(false)}
-                        className="h-10 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39]"
+                        className="h-10 rounded-md border border-[#cbd5cf] px-2 text-xs font-semibold text-[#2f3d39] sm:px-3 sm:text-sm"
                       >
                         收起
                       </button>
                       <button
                         onClick={() => setCurrentQuestionIndex((value) => Math.min(result.drills.length - 1, value + 1))}
                         disabled={currentQuestionIndex === result.drills.length - 1}
-                        className="h-10 rounded-md bg-[#24786d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
+                        className="h-10 rounded-md bg-[#24786d] px-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 sm:px-3 sm:text-sm"
                       >
                         下一题
                       </button>
