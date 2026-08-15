@@ -25,6 +25,7 @@ type Drill = {
   question: string;
   choices: string[];
   answer: string;
+  explanation: string;
 };
 
 type GeneratedInput = {
@@ -179,30 +180,38 @@ function generateDrills(vocab: VocabItem[], grammar: GrammarItem[], level: Level
   const first = vocab[0] ?? vocabularyBank[0];
   const second = vocab[1] ?? vocabularyBank[1];
   const grammarItem = grammar[0] ?? grammarBank[0];
+  const vocabHints = [first, second]
+    .filter((item, index, array) => array.findIndex((candidate) => candidate.word === item.word) === index)
+    .map((item) => `${item.word}（${item.kana}）：${item.meaning}`)
+    .join("；");
   return [
     {
       section: `${level} 文字・词汇`,
       question: `「${first.word}」的正确读音是？`,
       choices: [first.kana, second.kana, "あした", "がっこう"],
       answer: first.kana,
+      explanation: `读音题要先看汉字对应的固定读法。${vocabHints}；あした：明天；がっこう：学校。`,
     },
     {
       section: `${level} 文字・词汇`,
       question: `「${second.word}」最接近的中文意思是？`,
       choices: [second.meaning, first.meaning, "学校", "昨天"],
       answer: second.meaning,
+      explanation: `词义题看歌词语境和基础义。${vocabHints}；学校：学校；昨天：昨日（きのう）。`,
     },
     {
       section: `${level} 语法`,
       question: `下面哪一项适合表达「${grammarItem.pattern}」？`,
       choices: [grammarItem.example, "これは本をです。", "私に行きますを。", "昨日は食べるたいです。"],
       answer: grammarItem.example,
+      explanation: `正确句符合「${grammarItem.pattern}」。其他选项的问题：これは本をです 的「を」不能接在名词谓语前；私に行きますを 的助词顺序混乱；昨日は食べるたいです 应改为「食べたい」，たい 前接动词ます形词干。`,
     },
     {
       section: `${level} 读解`,
       question: "短文：私は友達と歌を聞きました。歌は少し悲しいですが、とてもきれいでした。问：歌はどうでしたか。",
       choices: ["少し悲しくて、きれいでした。", "とても暑かったです。", "学校にありました。", "名前を書きました。"],
       answer: "少し悲しくて、きれいでした。",
+      explanation: "短文中直接出现「少し悲しいですが、とてもきれいでした」，所以要选同时包含“有点悲伤”和“很美”的选项。其他选项分别误读成天气、地点或写名字。",
     },
   ];
 }
@@ -264,9 +273,9 @@ export default function Home() {
 
   const drillHtml = useMemo(() => {
     const rows = result.drills
-      .map((item, index) => `<tr><td>${index + 1}</td><td>${item.section}</td><td>${htmlEscape(item.question)}</td><td>${item.choices.map(htmlEscape).join("<br>")}</td><td>${htmlEscape(item.answer)}</td></tr>`)
+      .map((item, index) => `<tr><td>${index + 1}</td><td>${item.section}</td><td>${htmlEscape(item.question)}</td><td>${item.choices.map(htmlEscape).join("<br>")}</td><td>${htmlEscape(item.answer)}</td><td>${htmlEscape(item.explanation)}</td></tr>`)
       .join("");
-    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 应试训练</h1><table><thead><tr><th>No.</th><th>题型</th><th>题干</th><th>选项</th><th>答案</th></tr></thead><tbody>${rows}</tbody></table>`;
+    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 应试训练</h1><table><thead><tr><th>No.</th><th>题型</th><th>题干</th><th>选项</th><th>答案</th><th>简析</th></tr></thead><tbody>${rows}</tbody></table>`;
   }, [generatedArtist, generatedLevel, generatedTitle, result.drills]);
 
   const exportPayload = {
@@ -556,7 +565,7 @@ export default function Home() {
                         <p className={selectedCurrentAnswer === currentQuestion.answer ? "font-semibold text-[#247343]" : "font-semibold text-[#9a3327]"}>
                           {selectedCurrentAnswer === currentQuestion.answer ? "回答正确" : "回答错误"}
                         </p>
-                        <p className="mt-1 text-[#40504c]">正确答案：{currentQuestion.answer}</p>
+                        <p className="mt-1 leading-6 text-[#40504c]">简析：{currentQuestion.explanation}</p>
                       </div>
                     ) : null}
                     <div className="mt-5 grid grid-cols-3 gap-2">
