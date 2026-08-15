@@ -27,6 +27,13 @@ type Drill = {
   answer: string;
 };
 
+type GeneratedInput = {
+  songTitle: string;
+  artist: string;
+  level: Level;
+  lyrics: string;
+};
+
 const starterLyrics = `君とのラブストーリー
 それは予想通り
 いざ始まればひとり芝居だ
@@ -223,15 +230,24 @@ export default function Home() {
   const [artist, setArtist] = useState("Official髭男dism");
   const [level, setLevel] = useState<Level>("N5");
   const [lyrics, setLyrics] = useState(starterLyrics);
+  const [generatedInput, setGeneratedInput] = useState<GeneratedInput | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
+  const [isTrainingOpen, setIsTrainingOpen] = useState(false);
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [formMessage, setFormMessage] = useState("填写完成后点击确认生成，右侧才会更新学习材料。");
+
+  const generatedTitle = generatedInput?.songTitle ?? "";
+  const generatedArtist = generatedInput?.artist ?? "";
+  const generatedLevel = generatedInput?.level ?? level;
 
   const result = useMemo(() => {
-    const lines = normalizeLines(lyrics);
-    const vocab = extractVocabulary(lines, level);
-    const grammar = extractGrammar(lines, level);
-    const drills = generateDrills(vocab, grammar, level);
+    if (!generatedInput) return { lines: [], vocab: [], grammar: [], drills: [] };
+    const lines = normalizeLines(generatedInput.lyrics);
+    const vocab = extractVocabulary(lines, generatedInput.level);
+    const grammar = extractGrammar(lines, generatedInput.level);
+    const drills = generateDrills(vocab, grammar, generatedInput.level);
     return { lines, vocab, grammar, drills };
-  }, [lyrics, level]);
+  }, [generatedInput]);
 
   const handoutHtml = useMemo(() => {
     const lyricRows = result.lines
@@ -243,29 +259,64 @@ export default function Home() {
     const grammarRows = result.grammar
       .map((item) => `<tr><td>${item.pattern}</td><td>${item.jlpt}</td><td>${item.explanation}</td><td>${item.example}</td></tr>`)
       .join("");
-    return `<h1>${htmlEscape(songTitle)} / ${htmlEscape(artist)} ${level} 歌词学习讲义</h1><h2>歌词对照</h2><table><thead><tr><th>日语</th><th>中文学习译文</th></tr></thead><tbody>${lyricRows}</tbody></table><h2>生词表</h2><table><thead><tr><th>单词</th><th>假名</th><th>中文</th><th>词性</th><th>JLPT</th><th>用法</th></tr></thead><tbody>${vocabRows}</tbody></table><h2>语法点</h2><table><thead><tr><th>语法</th><th>等级</th><th>讲解</th><th>例句</th></tr></thead><tbody>${grammarRows}</tbody></table>`;
-  }, [artist, level, result.grammar, result.lines, result.vocab, songTitle]);
+    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 歌词学习讲义</h1><h2>歌词对照</h2><table><thead><tr><th>日语</th><th>中文学习译文</th></tr></thead><tbody>${lyricRows}</tbody></table><h2>生词表</h2><table><thead><tr><th>单词</th><th>假名</th><th>中文</th><th>词性</th><th>JLPT</th><th>用法</th></tr></thead><tbody>${vocabRows}</tbody></table><h2>语法点</h2><table><thead><tr><th>语法</th><th>等级</th><th>讲解</th><th>例句</th></tr></thead><tbody>${grammarRows}</tbody></table>`;
+  }, [generatedArtist, generatedLevel, generatedTitle, result.grammar, result.lines, result.vocab]);
 
   const drillHtml = useMemo(() => {
     const rows = result.drills
       .map((item, index) => `<tr><td>${index + 1}</td><td>${item.section}</td><td>${htmlEscape(item.question)}</td><td>${item.choices.map(htmlEscape).join("<br>")}</td><td>${htmlEscape(item.answer)}</td></tr>`)
       .join("");
-    return `<h1>${htmlEscape(songTitle)} / ${htmlEscape(artist)} ${level} 应试训练</h1><table><thead><tr><th>No.</th><th>题型</th><th>题干</th><th>选项</th><th>答案</th></tr></thead><tbody>${rows}</tbody></table>`;
-  }, [artist, level, result.drills, songTitle]);
+    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 应试训练</h1><table><thead><tr><th>No.</th><th>题型</th><th>题干</th><th>选项</th><th>答案</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }, [generatedArtist, generatedLevel, generatedTitle, result.drills]);
 
   const exportPayload = {
-    song_title: songTitle,
-    artist,
-    target_level: level,
+    song_title: generatedTitle,
+    artist: generatedArtist,
+    target_level: generatedLevel,
     lyrics: result.lines.map((line) => ({ ja: annotateKana(line), zh: makeTranslation(line) })),
     vocabulary: result.vocab,
     grammar: result.grammar,
     drills: result.drills,
   };
 
+  const hasGenerated = Boolean(generatedInput);
+  const hasJapaneseText = /[\u3040-\u30ff\u3400-\u9fff]/.test(lyrics);
+  const isDirty = Boolean(
+    generatedInput &&
+      (generatedInput.songTitle !== songTitle ||
+        generatedInput.artist !== artist ||
+        generatedInput.level !== level ||
+        generatedInput.lyrics !== lyrics),
+  );
   const answeredCount = result.drills.filter((item) => selectedAnswers[item.question]).length;
   const correctCount = result.drills.filter((item) => selectedAnswers[item.question] === item.answer).length;
   const accuracy = answeredCount ? Math.round((correctCount / answeredCount) * 100) : 0;
+  const currentQuestion = result.drills[currentQuestionIndex] ?? result.drills[0];
+  const selectedCurrentAnswer = currentQuestion ? selectedAnswers[currentQuestion.question] : "";
+
+  function confirmGenerate() {
+    const cleanTitle = songTitle.trim();
+    const cleanArtist = artist.trim();
+    const cleanLyrics = lyrics.trim();
+    if (!cleanTitle || !cleanArtist || !cleanLyrics) {
+      setFormMessage("请先填好歌名、歌手和歌词。");
+      return;
+    }
+    if (!/[\u3040-\u30ff\u3400-\u9fff]/.test(cleanLyrics)) {
+      setFormMessage("歌词里没有检测到日文，请确认粘贴的是日语歌词原文。");
+      return;
+    }
+    const lines = normalizeLines(cleanLyrics);
+    if (lines.length < 2) {
+      setFormMessage("有效歌词太少，请至少提供两行日语歌词。");
+      return;
+    }
+    setGeneratedInput({ songTitle: cleanTitle, artist: cleanArtist, level, lyrics: cleanLyrics });
+    setSelectedAnswers({});
+    setIsTrainingOpen(false);
+    setCurrentQuestionIndex(0);
+    setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+  }
 
   function chooseAnswer(question: string, choice: string) {
     setSelectedAnswers((current) => ({ ...current, [question]: choice }));
@@ -273,6 +324,7 @@ export default function Home() {
 
   function resetQuiz() {
     setSelectedAnswers({});
+    setCurrentQuestionIndex(0);
   }
 
   return (
@@ -324,6 +376,16 @@ export default function Home() {
                 歌词
                 <textarea value={lyrics} onChange={(event) => setLyrics(event.target.value)} className="min-h-80 resize-y rounded-md border border-[#cbd5cf] p-3 leading-6 outline-none focus:border-[#24786d]" />
               </label>
+              <div className="rounded-md bg-[#f4f7ef] px-3 py-2 text-sm leading-6 text-[#42514d]">
+                <p>{isDirty ? "输入内容已经变动，请重新点击确认生成，右侧材料才会更新。" : formMessage}</p>
+                {!hasJapaneseText ? <p className="mt-1 text-[#9a3327]">提示：当前歌词未检测到日文字符。</p> : null}
+              </div>
+              <button
+                onClick={confirmGenerate}
+                className="h-11 rounded-md bg-[#24786d] px-4 text-sm font-semibold text-white hover:bg-[#1f695f]"
+              >
+                确认生成学习材料
+              </button>
             </div>
           </div>
 
@@ -331,13 +393,13 @@ export default function Home() {
             <p className="text-sm font-semibold">{level} 生成策略</p>
             <p className="mt-2 text-sm leading-6 text-[#dfe9e4]">{levelNotes[level]}</p>
             <div className="mt-4 grid grid-cols-2 gap-2">
-              <button onClick={() => download(`${songTitle}_${artist}_${level}_handout.doc`, makeWordDoc("handout", handoutHtml), "application/msword")} className="h-10 rounded-md bg-[#f2c14e] px-3 text-sm font-semibold text-[#1e251f]">
+              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_handout.doc`, makeWordDoc("handout", handoutHtml), "application/msword")} className="h-10 rounded-md bg-[#f2c14e] px-3 text-sm font-semibold text-[#1e251f] disabled:cursor-not-allowed disabled:opacity-45">
                 下载讲义
               </button>
-              <button onClick={() => download(`${songTitle}_${artist}_${level}_drill.doc`, makeWordDoc("drill", drillHtml), "application/msword")} className="h-10 rounded-md bg-[#9fd5c6] px-3 text-sm font-semibold text-[#162422]">
+              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_drill.doc`, makeWordDoc("drill", drillHtml), "application/msword")} className="h-10 rounded-md bg-[#9fd5c6] px-3 text-sm font-semibold text-[#162422] disabled:cursor-not-allowed disabled:opacity-45">
                 下载练习
               </button>
-              <button onClick={() => download(`${songTitle}_${artist}_${level}.json`, JSON.stringify(exportPayload, null, 2), "application/json")} className="col-span-2 h-10 rounded-md border border-[#71837d] px-3 text-sm font-semibold text-white">
+              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}.json`, JSON.stringify(exportPayload, null, 2), "application/json")} className="col-span-2 h-10 rounded-md border border-[#71837d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45">
                 导出 JSON
               </button>
             </div>
@@ -345,6 +407,14 @@ export default function Home() {
         </aside>
 
         <section className="grid gap-5">
+          {!hasGenerated ? (
+            <div className="rounded-lg border border-dashed border-[#b8c8bf] bg-white p-8 text-center">
+              <p className="text-lg font-semibold text-[#24312e]">还没有生成材料</p>
+              <p className="mt-2 text-sm leading-6 text-[#64716d]">
+                请在左侧填写歌名、歌手、备考等级和歌词，然后点击“确认生成学习材料”。生成前页面不会自动改动结果。
+              </p>
+            </div>
+          ) : null}
           <div className="grid gap-4 md:grid-cols-3">
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
               <p className="text-sm text-[#64716d]">歌词行数</p>
@@ -363,7 +433,7 @@ export default function Home() {
           <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 className="text-xl font-semibold">歌词学习讲义预览</h2>
-              <span className="text-sm text-[#64716d]">{songTitle} / {artist}</span>
+              <span className="text-sm text-[#64716d]">{hasGenerated ? `${generatedTitle} / ${generatedArtist}` : "等待生成"}</span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[720px] border-collapse text-sm">
@@ -374,12 +444,20 @@ export default function Home() {
                   </tr>
                 </thead>
                 <tbody>
-                  {result.lines.slice(0, 12).map((line, index) => (
-                    <tr key={`${line}-${index}`}>
-                      <td className="border border-[#e2e8e4] p-3 leading-7">{annotateKana(line)}</td>
-                      <td className="border border-[#e2e8e4] p-3 leading-7 text-[#40504c]">{makeTranslation(line)}</td>
+                  {result.lines.length ? (
+                    result.lines.slice(0, 12).map((line, index) => (
+                      <tr key={`${line}-${index}`}>
+                        <td className="border border-[#e2e8e4] p-3 leading-7">{annotateKana(line)}</td>
+                        <td className="border border-[#e2e8e4] p-3 leading-7 text-[#40504c]">{makeTranslation(line)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td className="border border-[#e2e8e4] p-4 text-[#64716d]" colSpan={2}>
+                        点击确认生成后，这里会显示日中对照讲义。
+                      </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
@@ -389,7 +467,7 @@ export default function Home() {
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
               <h2 className="text-xl font-semibold">生词表</h2>
               <div className="mt-3 grid gap-2">
-                {result.vocab.map((item) => (
+                {result.vocab.length ? result.vocab.map((item) => (
                   <div key={item.word} className="rounded-md border border-[#e1e7e3] p-3">
                     <div className="flex items-center justify-between gap-2">
                       <p className="font-semibold">{item.word} <span className="text-sm font-normal text-[#66746f]">{item.kana}</span></p>
@@ -398,7 +476,7 @@ export default function Home() {
                     <p className="mt-1 text-sm text-[#42514d]">{item.meaning} · {item.pos}</p>
                     <p className="mt-1 text-sm text-[#697672]">{item.usage}</p>
                   </div>
-                ))}
+                )) : <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">生成后会显示从歌词中命中的目标等级词汇。</p>}
               </div>
             </div>
 
@@ -412,54 +490,99 @@ export default function Home() {
                 </div>
                 <button
                   onClick={resetQuiz}
+                  disabled={!hasGenerated}
                   className="h-9 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] hover:bg-[#f3f5ef]"
                 >
                   重做
                 </button>
               </div>
-              <div className="mt-3 grid gap-3">
-                {result.drills.map((item, index) => (
-                  <div key={item.question} className="rounded-md border border-[#e1e7e3] p-3">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#64716d]">{item.section}</p>
-                    <p className="mt-2 font-medium">{index + 1}. {item.question}</p>
-                    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      {item.choices.map((choice) => {
-                        const selected = selectedAnswers[item.question];
-                        const hasAnswered = Boolean(selected);
-                        const isSelected = selected === choice;
-                        const isCorrect = item.answer === choice;
+              <div className="mt-4">
+                {!isTrainingOpen ? (
+                  <div className="rounded-md bg-[#f7f8f3] p-5">
+                    <p className="text-sm leading-6 text-[#53615d]">
+                      生成后进入训练模式，系统会按卡片逐题显示，避免题目和答案一次性铺满页面。
+                    </p>
+                    <button
+                      disabled={!hasGenerated}
+                      onClick={() => {
+                        setIsTrainingOpen(true);
+                        setCurrentQuestionIndex(0);
+                      }}
+                      className="mt-4 h-11 w-full rounded-md bg-[#24786d] px-4 text-sm font-semibold text-white hover:bg-[#1f695f] disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      进入训练
+                    </button>
+                  </div>
+                ) : currentQuestion ? (
+                  <div className="rounded-lg border border-[#dfe7e2] bg-[#fbfcf8] p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#64716d]">{currentQuestion.section}</p>
+                      <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#53615d]">
+                        {currentQuestionIndex + 1} / {result.drills.length}
+                      </span>
+                    </div>
+                    <div className="mt-3 h-2 rounded-full bg-[#e1e8e3]">
+                      <div
+                        className="h-2 rounded-full bg-[#24786d]"
+                        style={{ width: `${((currentQuestionIndex + 1) / result.drills.length) * 100}%` }}
+                      />
+                    </div>
+                    <p className="mt-5 text-lg font-semibold leading-8">{currentQuestion.question}</p>
+                    <div className="mt-5 grid gap-3">
+                      {currentQuestion.choices.map((choice) => {
+                        const hasAnswered = Boolean(selectedCurrentAnswer);
+                        const isSelected = selectedCurrentAnswer === choice;
+                        const isCorrect = currentQuestion.answer === choice;
                         const stateClass = !hasAnswered
-                          ? "border-[#dfe5df] bg-[#f3f5ef] hover:border-[#7ca99c] hover:bg-[#eef8f4]"
+                          ? "border-[#dfe5df] bg-white hover:border-[#7ca99c] hover:bg-[#eef8f4]"
                           : isCorrect
                             ? "border-[#60a56f] bg-[#eaf7ed] text-[#245b30]"
                             : isSelected
                               ? "border-[#d46b5c] bg-[#fff0ed] text-[#8d2d20]"
-                              : "border-[#e2e8e4] bg-[#f7f8f3] text-[#74807c]";
+                              : "border-[#e2e8e4] bg-white text-[#74807c]";
                         return (
                           <button
                             key={choice}
-                            onClick={() => chooseAnswer(item.question, choice)}
-                            className={`min-h-11 rounded-md border px-3 py-2 text-left text-sm transition ${stateClass}`}
+                            onClick={() => chooseAnswer(currentQuestion.question, choice)}
+                            className={`min-h-12 rounded-md border px-4 py-3 text-left text-sm font-medium transition ${stateClass}`}
                           >
                             {choice}
                           </button>
                         );
                       })}
                     </div>
-                    {selectedAnswers[item.question] ? (
-                      <div className="mt-3 rounded-md bg-[#f8faf5] px-3 py-2 text-sm">
-                        {selectedAnswers[item.question] === item.answer ? (
-                          <p className="font-semibold text-[#247343]">回答正确</p>
-                        ) : (
-                          <p className="font-semibold text-[#9a3327]">回答错误</p>
-                        )}
-                        <p className="mt-1 text-[#40504c]">正确答案：{item.answer}</p>
+                    {selectedCurrentAnswer ? (
+                      <div className="mt-4 rounded-md bg-white px-3 py-2 text-sm">
+                        <p className={selectedCurrentAnswer === currentQuestion.answer ? "font-semibold text-[#247343]" : "font-semibold text-[#9a3327]"}>
+                          {selectedCurrentAnswer === currentQuestion.answer ? "回答正确" : "回答错误"}
+                        </p>
+                        <p className="mt-1 text-[#40504c]">正确答案：{currentQuestion.answer}</p>
                       </div>
-                    ) : (
-                      <p className="mt-3 text-sm text-[#64716d]">请选择一个答案，系统会即时显示正误。</p>
-                    )}
+                    ) : null}
+                    <div className="mt-5 grid grid-cols-3 gap-2">
+                      <button
+                        onClick={() => setCurrentQuestionIndex((value) => Math.max(0, value - 1))}
+                        disabled={currentQuestionIndex === 0}
+                        className="h-10 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        上一题
+                      </button>
+                      <button
+                        onClick={() => setIsTrainingOpen(false)}
+                        className="h-10 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39]"
+                      >
+                        收起
+                      </button>
+                      <button
+                        onClick={() => setCurrentQuestionIndex((value) => Math.min(result.drills.length - 1, value + 1))}
+                        disabled={currentQuestionIndex === result.drills.length - 1}
+                        className="h-10 rounded-md bg-[#24786d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        下一题
+                      </button>
+                    </div>
                   </div>
-                ))}
+                ) : null}
               </div>
             </div>
           </div>
