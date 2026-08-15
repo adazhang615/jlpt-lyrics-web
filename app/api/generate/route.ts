@@ -166,7 +166,16 @@ ${lyrics.slice(0, 9000)}`,
 
   if (!response.ok) {
     const message = await response.text().catch(() => "");
-    return Response.json({ error: "AI generation failed", detail: message.slice(0, 500) }, { status: 502 });
+    let code = "openai_error";
+    let detail = message;
+    try {
+      const parsed = JSON.parse(message) as { error?: { code?: string; message?: string } };
+      code = parsed.error?.code ?? code;
+      detail = parsed.error?.message ?? detail;
+    } catch {
+      detail = message;
+    }
+    return Response.json({ error: "AI generation failed", code, detail: detail.slice(0, 500) }, { status: response.status });
   }
 
   const payload = await response.json();

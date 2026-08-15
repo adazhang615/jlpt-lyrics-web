@@ -244,6 +244,24 @@ function makeLocalResult(lyrics: string, level: Level): GeneratedResult {
   };
 }
 
+function describeGenerationError(payload: unknown) {
+  if (typeof payload !== "object" || payload === null) {
+    return "AI 生成暂时失败，已切换到本地演示模式。";
+  }
+  const code = (payload as { code?: unknown }).code;
+  const detail = (payload as { detail?: unknown }).detail;
+  if (code === "insufficient_quota") {
+    return "AI 生成失败：当前 OpenAI API 额度或账单不可用。已暂时切换到本地演示模式。";
+  }
+  if (code === "invalid_api_key") {
+    return "AI 生成失败：OpenAI API Key 无效。已暂时切换到本地演示模式。";
+  }
+  if (typeof detail === "string" && detail) {
+    return `AI 生成失败：${detail} 已暂时切换到本地演示模式。`;
+  }
+  return "AI 生成暂时失败，已切换到本地演示模式。";
+}
+
 function htmlEscape(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
@@ -357,16 +375,20 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(nextInput),
       });
-      if (!response.ok) throw new Error("AI generation unavailable");
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => ({}));
+        throw new Error(describeGenerationError(errorPayload));
+      }
       const data = (await response.json()) as GeneratedResult;
       setGeneratedInput(nextInput);
       setGeneratedResult(data);
       setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
-    } catch {
+    } catch (error) {
       const localResult = makeLocalResult(cleanLyrics, level);
+      const message = error instanceof Error ? error.message : localResult.note;
       setGeneratedInput(nextInput);
-      setGeneratedResult(localResult);
-      setFormMessage(localResult.note ?? `已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+      setGeneratedResult({ ...localResult, note: message ?? localResult.note });
+      setFormMessage(message ?? localResult.note ?? `已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
     } finally {
       setIsGenerating(false);
     }
