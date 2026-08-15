@@ -281,10 +281,10 @@ function makeWordDoc(title: string, body: string) {
 }
 
 export default function Home() {
-  const [songTitle, setSongTitle] = useState("Pretender");
-  const [artist, setArtist] = useState("Official髭男dism");
+  const [songTitle, setSongTitle] = useState("");
+  const [artist, setArtist] = useState("");
   const [level, setLevel] = useState<Level>("N5");
-  const [lyrics, setLyrics] = useState(starterLyrics);
+  const [lyrics, setLyrics] = useState("");
   const [generatedInput, setGeneratedInput] = useState<GeneratedInput | null>(null);
   const [generatedResult, setGeneratedResult] = useState<GeneratedResult | null>(null);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
@@ -403,6 +403,27 @@ export default function Home() {
     setCurrentQuestionIndex(0);
   }
 
+  function fillExample() {
+    setSongTitle("Pretender");
+    setArtist("Official髭男dism");
+    setLevel("N5");
+    setLyrics(starterLyrics);
+    setFormMessage("已填入示例。你也可以直接替换成自己的歌曲信息。");
+  }
+
+  function clearForm() {
+    setSongTitle("");
+    setArtist("");
+    setLevel("N5");
+    setLyrics("");
+    setGeneratedInput(null);
+    setGeneratedResult(null);
+    setSelectedAnswers({});
+    setIsTrainingOpen(false);
+    setCurrentQuestionIndex(0);
+    setFormMessage("已清空。填写完成后点击确认生成，右侧才会更新学习材料。");
+  }
+
   return (
     <main className="min-h-screen bg-[#f7f8f3] text-[#182026]">
       <section className="border-b border-[#d8dfd2] bg-[#fbfcf7]">
@@ -432,13 +453,27 @@ export default function Home() {
         <aside className="space-y-4">
           <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 shadow-sm sm:p-4">
             <div className="grid gap-3">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={fillExample}
+                  className="h-9 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] hover:bg-[#f3f5ef]"
+                >
+                  填入示例
+                </button>
+                <button
+                  onClick={clearForm}
+                  className="h-9 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] hover:bg-[#f3f5ef]"
+                >
+                  清空
+                </button>
+              </div>
               <label className="grid gap-1 text-sm font-medium">
                 歌名
-                <input value={songTitle} onChange={(event) => setSongTitle(event.target.value)} className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
+                <input value={songTitle} onChange={(event) => setSongTitle(event.target.value)} placeholder="例如：Pretender" className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
               </label>
               <label className="grid gap-1 text-sm font-medium">
                 歌手
-                <input value={artist} onChange={(event) => setArtist(event.target.value)} className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
+                <input value={artist} onChange={(event) => setArtist(event.target.value)} placeholder="例如：Official髭男dism" className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
               </label>
               <label className="grid gap-1 text-sm font-medium">
                 备考等级
@@ -450,7 +485,7 @@ export default function Home() {
               </label>
               <label className="grid gap-1 text-sm font-medium">
                 歌词
-                <textarea value={lyrics} onChange={(event) => setLyrics(event.target.value)} className="min-h-56 resize-y rounded-md border border-[#cbd5cf] p-3 leading-6 outline-none focus:border-[#24786d] sm:min-h-80" />
+                <textarea value={lyrics} onChange={(event) => setLyrics(event.target.value)} placeholder="粘贴日语歌词原文。可包含中文翻译或罗马音，系统会优先处理日语行。" className="min-h-56 resize-y rounded-md border border-[#cbd5cf] p-3 leading-6 outline-none focus:border-[#24786d] sm:min-h-80" />
               </label>
               <div className="rounded-md bg-[#f4f7ef] px-3 py-2 text-sm leading-6 text-[#42514d]">
                 <p>{isDirty ? "输入内容已经变动，请重新点击确认生成，右侧材料才会更新。" : formMessage}</p>
