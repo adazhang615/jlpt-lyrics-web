@@ -223,6 +223,7 @@ export default function Home() {
   const [artist, setArtist] = useState("Official髭男dism");
   const [level, setLevel] = useState<Level>("N5");
   const [lyrics, setLyrics] = useState(starterLyrics);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
 
   const result = useMemo(() => {
     const lines = normalizeLines(lyrics);
@@ -261,6 +262,18 @@ export default function Home() {
     grammar: result.grammar,
     drills: result.drills,
   };
+
+  const answeredCount = result.drills.filter((item) => selectedAnswers[item.question]).length;
+  const correctCount = result.drills.filter((item) => selectedAnswers[item.question] === item.answer).length;
+  const accuracy = answeredCount ? Math.round((correctCount / answeredCount) * 100) : 0;
+
+  function chooseAnswer(question: string, choice: string) {
+    setSelectedAnswers((current) => ({ ...current, [question]: choice }));
+  }
+
+  function resetQuiz() {
+    setSelectedAnswers({});
+  }
 
   return (
     <main className="min-h-screen bg-[#f7f8f3] text-[#182026]">
@@ -390,18 +403,61 @@ export default function Home() {
             </div>
 
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-4">
-              <h2 className="text-xl font-semibold">应试训练预览</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-semibold">交互式应试训练</h2>
+                  <p className="mt-1 text-sm text-[#64716d]">
+                    已答 {answeredCount}/{result.drills.length} · 正确 {correctCount} · 正确率 {accuracy}%
+                  </p>
+                </div>
+                <button
+                  onClick={resetQuiz}
+                  className="h-9 rounded-md border border-[#cbd5cf] px-3 text-sm font-semibold text-[#2f3d39] hover:bg-[#f3f5ef]"
+                >
+                  重做
+                </button>
+              </div>
               <div className="mt-3 grid gap-3">
                 {result.drills.map((item, index) => (
                   <div key={item.question} className="rounded-md border border-[#e1e7e3] p-3">
                     <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#64716d]">{item.section}</p>
                     <p className="mt-2 font-medium">{index + 1}. {item.question}</p>
                     <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                      {item.choices.map((choice) => (
-                        <span key={choice} className="rounded-md bg-[#f3f5ef] px-3 py-2 text-sm">{choice}</span>
-                      ))}
+                      {item.choices.map((choice) => {
+                        const selected = selectedAnswers[item.question];
+                        const hasAnswered = Boolean(selected);
+                        const isSelected = selected === choice;
+                        const isCorrect = item.answer === choice;
+                        const stateClass = !hasAnswered
+                          ? "border-[#dfe5df] bg-[#f3f5ef] hover:border-[#7ca99c] hover:bg-[#eef8f4]"
+                          : isCorrect
+                            ? "border-[#60a56f] bg-[#eaf7ed] text-[#245b30]"
+                            : isSelected
+                              ? "border-[#d46b5c] bg-[#fff0ed] text-[#8d2d20]"
+                              : "border-[#e2e8e4] bg-[#f7f8f3] text-[#74807c]";
+                        return (
+                          <button
+                            key={choice}
+                            onClick={() => chooseAnswer(item.question, choice)}
+                            className={`min-h-11 rounded-md border px-3 py-2 text-left text-sm transition ${stateClass}`}
+                          >
+                            {choice}
+                          </button>
+                        );
+                      })}
                     </div>
-                    <p className="mt-2 text-sm text-[#24786d]">答案：{item.answer}</p>
+                    {selectedAnswers[item.question] ? (
+                      <div className="mt-3 rounded-md bg-[#f8faf5] px-3 py-2 text-sm">
+                        {selectedAnswers[item.question] === item.answer ? (
+                          <p className="font-semibold text-[#247343]">回答正确</p>
+                        ) : (
+                          <p className="font-semibold text-[#9a3327]">回答错误</p>
+                        )}
+                        <p className="mt-1 text-[#40504c]">正确答案：{item.answer}</p>
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-sm text-[#64716d]">请选择一个答案，系统会即时显示正误。</p>
+                    )}
                   </div>
                 ))}
               </div>
