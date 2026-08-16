@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 type Level = "N5" | "N4" | "N3" | "N2" | "N1";
+type ModuleKey = "lyrics" | "vocab" | "grammar" | "drills";
 
 type VocabItem = {
   word: string;
@@ -112,6 +113,12 @@ const grammarBank: GrammarItem[] = [
 ];
 
 const levelOrder: Level[] = ["N5", "N4", "N3", "N2", "N1"];
+const moduleTabs: Array<{ key: ModuleKey; label: string; description: string }> = [
+  { key: "lyrics", label: "歌词讲义", description: "日中对照和汉字假名" },
+  { key: "vocab", label: "生词", description: "目标等级词汇" },
+  { key: "grammar", label: "语法", description: "歌词里的考点" },
+  { key: "drills", label: "训练", description: "选择题和简析" },
+];
 
 function normalizeLines(text: string) {
   return text
@@ -291,6 +298,9 @@ export default function Home() {
   const [isTrainingOpen, setIsTrainingOpen] = useState(false);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState(0);
+  const [generationStage, setGenerationStage] = useState("等待生成");
+  const [activeModule, setActiveModule] = useState<ModuleKey>("lyrics");
   const [formMessage, setFormMessage] = useState("填写完成后点击确认生成，右侧才会更新学习材料。");
 
   const generatedTitle = generatedInput?.songTitle ?? "";
@@ -346,6 +356,20 @@ export default function Home() {
   const currentQuestion = result.drills[currentQuestionIndex] ?? result.drills[0];
   const selectedCurrentAnswer = currentQuestion ? selectedAnswers[currentQuestion.question] : "";
 
+  useEffect(() => {
+    if (!isGenerating) return;
+    const stages = ["整理歌词", "生成讲义", "提取词汇", "分析语法", "组装训练题"];
+    const timer = window.setInterval(() => {
+      setGenerationProgress((value) => {
+        const next = Math.min(92, value + 7);
+        const stageIndex = Math.min(stages.length - 1, Math.floor((next / 100) * stages.length));
+        setGenerationStage(stages[stageIndex]);
+        return next;
+      });
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [isGenerating]);
+
   async function confirmGenerate() {
     const cleanTitle = songTitle.trim();
     const cleanArtist = artist.trim();
@@ -365,6 +389,9 @@ export default function Home() {
     }
     const nextInput = { songTitle: cleanTitle, artist: cleanArtist, level, lyrics: cleanLyrics };
     setIsGenerating(true);
+    setGenerationProgress(8);
+    setGenerationStage("整理歌词");
+    setActiveModule("lyrics");
     setFormMessage("正在生成学习材料，请稍等。");
     setSelectedAnswers({});
     setIsTrainingOpen(false);
@@ -382,12 +409,16 @@ export default function Home() {
       const data = (await response.json()) as GeneratedResult;
       setGeneratedInput(nextInput);
       setGeneratedResult(data);
+      setGenerationProgress(100);
+      setGenerationStage("生成完成");
       setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
     } catch (error) {
       const localResult = makeLocalResult(cleanLyrics, level);
       const message = error instanceof Error ? error.message : localResult.note;
       setGeneratedInput(nextInput);
       setGeneratedResult({ ...localResult, note: message ?? localResult.note });
+      setGenerationProgress(100);
+      setGenerationStage("已切换到演示模式");
       setFormMessage(message ?? localResult.note ?? `已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
     } finally {
       setIsGenerating(false);
@@ -421,6 +452,9 @@ export default function Home() {
     setSelectedAnswers({});
     setIsTrainingOpen(false);
     setCurrentQuestionIndex(0);
+    setGenerationProgress(0);
+    setGenerationStage("等待生成");
+    setActiveModule("lyrics");
     setFormMessage("已清空。填写完成后点击确认生成，右侧才会更新学习材料。");
   }
 
@@ -532,6 +566,20 @@ export default function Home() {
               {result.note}
             </div>
           ) : null}
+          {isGenerating ? (
+            <div className="rounded-lg border border-[#cfe0d9] bg-white p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-[#24312e]">{generationStage}</p>
+                  <p className="mt-1 text-sm text-[#64716d]">正在生成材料，完成后会自动进入对应页面。</p>
+                </div>
+                <span className="text-sm font-semibold text-[#24786d]">{generationProgress}%</span>
+              </div>
+              <div className="mt-3 h-2 rounded-full bg-[#e4ebe5]">
+                <div className="h-2 rounded-full bg-[#24786d] transition-all" style={{ width: `${generationProgress}%` }} />
+              </div>
+            </div>
+          ) : null}
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
               <p className="text-sm text-[#64716d]">歌词行数</p>
@@ -547,55 +595,73 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
-            <div className="mb-3 grid gap-1 sm:flex sm:items-center sm:justify-between sm:gap-3">
-              <h2 className="text-lg font-semibold sm:text-xl">歌词学习讲义预览</h2>
-              <span className="text-sm text-[#64716d]">{hasGenerated ? `${generatedTitle} / ${generatedArtist}` : "等待生成"}</span>
-            </div>
-            <div className="hidden overflow-x-auto sm:block">
-              <table className="w-full min-w-[720px] border-collapse text-sm">
-                <thead>
-                  <tr className="bg-[#edf4f1] text-left">
-                    <th className="border border-[#d9e2dd] p-3">日语歌词</th>
-                    <th className="border border-[#d9e2dd] p-3">中文学习译文</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.lines.length ? (
-                    result.lines.slice(0, 12).map((line, index) => (
-                      <tr key={`${line.ja}-${index}`}>
-                        <td className="border border-[#e2e8e4] p-3 leading-7">{line.ja}</td>
-                        <td className="border border-[#e2e8e4] p-3 leading-7 text-[#40504c]">{line.zh}</td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td className="border border-[#e2e8e4] p-4 text-[#64716d]" colSpan={2}>
-                        点击确认生成后，这里会显示日中对照讲义。
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <div className="grid gap-3 sm:hidden">
-              {result.lines.length ? (
-                result.lines.slice(0, 8).map((line, index) => (
-                  <div key={`${line.ja}-${index}`} className="rounded-md border border-[#e2e8e4] bg-[#fbfcf8] p-3">
-                    <p className="text-sm leading-7">{line.ja}</p>
-                    <p className="mt-2 border-t border-[#e2e8e4] pt-2 text-sm leading-6 text-[#40504c]">{line.zh}</p>
-                  </div>
-                ))
-              ) : (
-                <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">点击确认生成后，这里会显示日中对照讲义。</p>
-              )}
-            </div>
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {moduleTabs.map((item) => {
+              const active = activeModule === item.key;
+              return (
+                <button
+                  key={item.key}
+                  onClick={() => setActiveModule(item.key)}
+                  className={`rounded-lg border p-3 text-left transition ${active ? "border-[#24786d] bg-[#eef8f4]" : "border-[#d8dfd2] bg-white hover:bg-[#f7faf6]"}`}
+                >
+                  <p className="text-sm font-semibold text-[#24312e]">{item.label}</p>
+                  <p className="mt-1 text-xs leading-5 text-[#64716d]">{item.description}</p>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="grid gap-5 xl:grid-cols-2">
+          {activeModule === "lyrics" ? (
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <div className="mb-3 grid gap-1 sm:flex sm:items-center sm:justify-between sm:gap-3">
+                <h2 className="text-lg font-semibold sm:text-xl">歌词学习讲义预览</h2>
+                <span className="text-sm text-[#64716d]">{hasGenerated ? `${generatedTitle} / ${generatedArtist}` : "等待生成"}</span>
+              </div>
+              <div className="hidden overflow-x-auto sm:block">
+                <table className="w-full min-w-[720px] border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-[#edf4f1] text-left">
+                      <th className="border border-[#d9e2dd] p-3">日语歌词</th>
+                      <th className="border border-[#d9e2dd] p-3">中文学习译文</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.lines.length ? (
+                      result.lines.slice(0, 18).map((line, index) => (
+                        <tr key={`${line.ja}-${index}`}>
+                          <td className="border border-[#e2e8e4] p-3 leading-7">{line.ja}</td>
+                          <td className="border border-[#e2e8e4] p-3 leading-7 text-[#40504c]">{line.zh}</td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td className="border border-[#e2e8e4] p-4 text-[#64716d]" colSpan={2}>
+                          点击确认生成后，这里会显示日中对照讲义。
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="grid gap-3 sm:hidden">
+                {result.lines.length ? (
+                  result.lines.slice(0, 12).map((line, index) => (
+                    <div key={`${line.ja}-${index}`} className="rounded-md border border-[#e2e8e4] bg-[#fbfcf8] p-3">
+                      <p className="text-sm leading-7">{line.ja}</p>
+                      <p className="mt-2 border-t border-[#e2e8e4] pt-2 text-sm leading-6 text-[#40504c]">{line.zh}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">点击确认生成后，这里会显示日中对照讲义。</p>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {activeModule === "vocab" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
               <h2 className="text-lg font-semibold sm:text-xl">生词表</h2>
-              <div className="mt-3 grid gap-2">
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {result.vocab.length ? result.vocab.map((item) => (
                   <div key={item.word} className="rounded-md border border-[#e1e7e3] p-3">
                     <div className="flex items-center justify-between gap-2">
@@ -608,7 +674,27 @@ export default function Home() {
                 )) : <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">生成后会显示从歌词中命中的目标等级词汇。</p>}
               </div>
             </div>
+          ) : null}
 
+          {activeModule === "grammar" ? (
+            <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <h2 className="text-lg font-semibold sm:text-xl">语法点讲解</h2>
+              <div className="mt-3 grid gap-3">
+                {result.grammar.length ? result.grammar.map((item) => (
+                  <div key={`${item.pattern}-${item.example}`} className="rounded-md border border-[#e1e7e3] p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-semibold">{item.pattern}</p>
+                      <span className="rounded-full bg-[#edf4f1] px-2 py-1 text-xs font-semibold text-[#24786d]">{item.jlpt}</span>
+                    </div>
+                    <p className="mt-2 text-sm leading-6 text-[#40504c]">{item.explanation}</p>
+                    <p className="mt-2 rounded-md bg-[#f7f8f3] px-3 py-2 text-sm leading-6 text-[#53615d]">{item.example}</p>
+                  </div>
+                )) : <p className="rounded-md bg-[#f7f8f3] p-3 text-sm text-[#64716d]">生成后会显示适合当前等级的歌词语法点。</p>}
+              </div>
+            </div>
+          ) : null}
+
+          {activeModule === "drills" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
               <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
                 <div>
@@ -714,7 +800,7 @@ export default function Home() {
                 ) : null}
               </div>
             </div>
-          </div>
+          ) : null}
         </section>
       </section>
     </main>
