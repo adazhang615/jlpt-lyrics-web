@@ -1,3 +1,7 @@
+import { and, desc, eq, sql } from "drizzle-orm";
+import { getDb } from "../../../db";
+import { songGenerationCache } from "../../../db/schema";
+
 type Level = "N5" | "N4" | "N3" | "N2" | "N1";
 
 type GenerateRequest = {
@@ -12,6 +16,86 @@ const levels = new Set(["N5", "N4", "N3", "N2", "N1"]);
 function responsesEndpoint() {
   const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com").replace(/\/+$/, "");
   return baseUrl.endsWith("/v1") ? `${baseUrl}/responses` : `${baseUrl}/v1/responses`;
+}
+
+function normalizeSearchKey(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/\s+/g, " ");
+}
+
+async function findCachedResult(songTitle: string, artist: string, level: Level) {
+  try {
+    const db = getDb();
+    const titleKey = normalizeSearchKey(songTitle);
+    const artistKey = normalizeSearchKey(artist);
+    const conditions = artistKey
+      ? and(
+          eq(songGenerationCache.songTitleNormalized, titleKey),
+          eq(songGenerationCache.artistNormalized, artistKey),
+          eq(songGenerationCache.level, level),
+        )
+      : and(eq(songGenerationCache.songTitleNormalized, titleKey), eq(songGenerationCache.level, level));
+    const [row] = await db
+      .select()
+      .from(songGenerationCache)
+      .where(conditions)
+      .orderBy(desc(songGenerationCache.accessCount), desc(songGenerationCache.updatedAt))
+      .limit(1);
+
+    if (!row) return null;
+    await db
+      .update(songGenerationCache)
+      .set({
+        accessCount: sql`${songGenerationCache.accessCount} + 1`,
+        lastAccessedAt: sql`CURRENT_TIMESTAMP`,
+      })
+      .where(eq(songGenerationCache.id, row.id));
+    const result = JSON.parse(row.resultJson) as Record<string, unknown>;
+    return {
+      ...result,
+      mode: "ai",
+      note: `已从缓存读取：${row.songTitle} / ${row.artist} / ${row.level}，未消耗新的生成额度。`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function storeCachedResult(songTitle: string, artist: string, level: Level, result: unknown) {
+  try {
+    const db = getDb();
+    await db
+      .insert(songGenerationCache)
+      .values({
+        songTitle,
+        songTitleNormalized: normalizeSearchKey(songTitle),
+        artist,
+        artistNormalized: normalizeSearchKey(artist),
+        level,
+        resultJson: JSON.stringify(result),
+        source: "ai",
+        accessCount: 1,
+        lastAccessedAt: sql`CURRENT_TIMESTAMP`,
+      })
+      .onConflictDoUpdate({
+        target: [
+          songGenerationCache.songTitleNormalized,
+          songGenerationCache.artistNormalized,
+          songGenerationCache.level,
+        ],
+        set: {
+          resultJson: JSON.stringify(result),
+          updatedAt: sql`CURRENT_TIMESTAMP`,
+          accessCount: sql`${songGenerationCache.accessCount} + 1`,
+          lastAccessedAt: sql`CURRENT_TIMESTAMP`,
+        },
+      });
+  } catch {
+    // Cache failures should not block the user's generated material.
+  }
 }
 
 const schema = {
@@ -113,19 +197,33 @@ function extractOutputText(payload: unknown) {
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return Response.json({ error: "OPENAI_API_KEY is not configured" }, { status: 503 });
-  }
-
   const body = (await request.json().catch(() => ({}))) as GenerateRequest;
   const songTitle = body.songTitle?.trim() ?? "";
   const artist = body.artist?.trim() ?? "";
   const level = body.level;
   const lyrics = body.lyrics?.trim() ?? "";
 
-  if (!songTitle || !artist || !level || !levels.has(level) || lyrics.length < 10) {
+  if (!songTitle || !level || !levels.has(level)) {
     return Response.json({ error: "Invalid request" }, { status: 400 });
+  }
+
+  const cached = await findCachedResult(songTitle, artist, level);
+  if (cached) return Response.json(cached);
+
+  if (!artist || lyrics.length < 10) {
+    return Response.json(
+      {
+        error: "Cache miss",
+        code: "cache_miss_needs_lyrics",
+        detail: "缓存里还没有这首歌。请补充歌手和歌词，生成一次后下次即可直接读取。",
+      },
+      { status: 404 },
+    );
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) {
+    return Response.json({ error: "OPENAI_API_KEY is not configured" }, { status: 503 });
   }
 
   const response = await fetch(responsesEndpoint(), {
@@ -186,5 +284,6 @@ ${lyrics.slice(0, 9000)}`,
   const payload = await response.json();
   const text = extractOutputText(payload);
   const parsed = JSON.parse(text) as unknown;
+  await storeCachedResult(songTitle, artist, level, parsed);
   return Response.json(parsed);
 }

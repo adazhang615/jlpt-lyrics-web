@@ -50,6 +50,14 @@ type GeneratedInput = {
   lyrics: string;
 };
 
+type SongSuggestion = {
+  songTitle: string;
+  artist: string;
+  level: Level;
+  accessCount: number;
+  updatedAt: string;
+};
+
 const starterLyrics = `君とのラブストーリー
 それは予想通り
 いざ始まればひとり芝居だ
@@ -263,6 +271,9 @@ function describeGenerationError(payload: unknown) {
   if (code === "invalid_api_key") {
     return "AI 生成失败：OpenAI API Key 无效。已暂时切换到本地演示模式。";
   }
+  if (code === "cache_miss_needs_lyrics") {
+    return "缓存里还没有这首歌。请补充歌手和歌词，生成一次后下次即可直接读取。";
+  }
   if (typeof detail === "string" && detail) {
     return `AI 生成失败：${detail} 已暂时切换到本地演示模式。`;
   }
@@ -301,6 +312,8 @@ export default function Home() {
   const [generationProgress, setGenerationProgress] = useState(0);
   const [generationStage, setGenerationStage] = useState("等待生成");
   const [activeModule, setActiveModule] = useState<ModuleKey>("lyrics");
+  const [songSuggestions, setSongSuggestions] = useState<SongSuggestion[]>([]);
+  const [isSearchingCache, setIsSearchingCache] = useState(false);
   const [formMessage, setFormMessage] = useState("填写完成后点击确认生成，右侧才会更新学习材料。");
 
   const generatedTitle = generatedInput?.songTitle ?? "";
@@ -374,16 +387,20 @@ export default function Home() {
     const cleanTitle = songTitle.trim();
     const cleanArtist = artist.trim();
     const cleanLyrics = lyrics.trim();
-    if (!cleanTitle || !cleanArtist || !cleanLyrics) {
-      setFormMessage("请先填好歌名、歌手和歌词。");
+    if (!cleanTitle) {
+      setFormMessage("请先填写歌名。");
       return;
     }
-    if (!/[\u3040-\u30ff\u3400-\u9fff]/.test(cleanLyrics)) {
+    if (cleanLyrics && !cleanArtist) {
+      setFormMessage("要生成新歌曲缓存，请同时填写歌手名。只查缓存时可以先不填歌词。");
+      return;
+    }
+    if (cleanLyrics && !/[\u3040-\u30ff\u3400-\u9fff]/.test(cleanLyrics)) {
       setFormMessage("歌词里没有检测到日文，请确认粘贴的是日语歌词原文。");
       return;
     }
-    const lines = normalizeLines(cleanLyrics);
-    if (lines.length < 2) {
+    const lines = cleanLyrics ? normalizeLines(cleanLyrics) : [];
+    if (cleanLyrics && lines.length < 2) {
       setFormMessage("有效歌词太少，请至少提供两行日语歌词。");
       return;
     }
@@ -413,6 +430,14 @@ export default function Home() {
       setGenerationStage("生成完成");
       setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
     } catch (error) {
+      if (!cleanLyrics) {
+        const message = error instanceof Error ? error.message : "缓存里还没有这首歌。请补充歌手和歌词，生成一次后下次即可直接读取。";
+        setFormMessage(message);
+        setIsGenerating(false);
+        setGenerationProgress(0);
+        setGenerationStage("等待生成");
+        return;
+      }
       const localResult = makeLocalResult(cleanLyrics, level);
       const message = error instanceof Error ? error.message : localResult.note;
       setGeneratedInput(nextInput);
@@ -432,6 +457,79 @@ export default function Home() {
   function resetQuiz() {
     setSelectedAnswers({});
     setCurrentQuestionIndex(0);
+  }
+
+  async function searchCachedSongs() {
+    const cleanTitle = songTitle.trim();
+    if (!cleanTitle) {
+      setFormMessage("先输入歌名，再查询缓存。");
+      return;
+    }
+    setIsSearchingCache(true);
+    setFormMessage("正在查询已生成歌曲。");
+    try {
+      const response = await fetch(`/api/songs?q=${encodeURIComponent(cleanTitle)}&level=${level}`);
+      const data = (await response.json()) as { songs?: SongSuggestion[] };
+      const songs = data.songs ?? [];
+      setSongSuggestions(songs);
+      setFormMessage(songs.length ? `找到 ${songs.length} 个已生成版本，可以直接选择。` : "缓存里暂时没有匹配歌曲，需要粘贴歌词生成一次。");
+    } catch {
+      setFormMessage("缓存查询暂时失败，请稍后再试。");
+    } finally {
+      setIsSearchingCache(false);
+    }
+  }
+
+  async function loadCachedSong(song: SongSuggestion) {
+    setSongTitle(song.songTitle);
+    setArtist(song.artist);
+    setLevel(song.level);
+    setLyrics("");
+    setSongSuggestions([]);
+    await confirmGenerateFor(song.songTitle, song.artist, song.level, "");
+  }
+
+  async function confirmGenerateFor(nextTitle: string, nextArtist: string, nextLevel: Level, nextLyrics: string) {
+    const previous = { songTitle, artist, level, lyrics };
+    setSongTitle(nextTitle);
+    setArtist(nextArtist);
+    setLevel(nextLevel);
+    setLyrics(nextLyrics);
+    const cleanTitle = nextTitle.trim();
+    if (!cleanTitle) return;
+    setIsGenerating(true);
+    setGenerationProgress(8);
+    setGenerationStage("查询缓存");
+    setActiveModule("lyrics");
+    setFormMessage("正在读取缓存。");
+    setSelectedAnswers({});
+    setIsTrainingOpen(false);
+    setCurrentQuestionIndex(0);
+    try {
+      const response = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ songTitle: cleanTitle, artist: nextArtist.trim(), level: nextLevel, lyrics: nextLyrics.trim() }),
+      });
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => ({}));
+        throw new Error(describeGenerationError(errorPayload));
+      }
+      const data = (await response.json()) as GeneratedResult;
+      setGeneratedInput({ songTitle: cleanTitle, artist: nextArtist.trim(), level: nextLevel, lyrics: nextLyrics.trim() });
+      setGeneratedResult(data);
+      setGenerationProgress(100);
+      setGenerationStage("读取完成");
+      setFormMessage(`已读取 ${cleanTitle} / ${nextArtist} 的 ${nextLevel} 材料。`);
+    } catch (error) {
+      setSongTitle(previous.songTitle);
+      setArtist(previous.artist);
+      setLevel(previous.level);
+      setLyrics(previous.lyrics);
+      setFormMessage(error instanceof Error ? error.message : "缓存读取失败。");
+    } finally {
+      setIsGenerating(false);
+    }
   }
 
   function fillExample() {
@@ -505,6 +603,28 @@ export default function Home() {
                 歌名
                 <input value={songTitle} onChange={(event) => setSongTitle(event.target.value)} placeholder="例如：Pretender" className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
               </label>
+              <button
+                onClick={searchCachedSongs}
+                disabled={isSearchingCache || !songTitle.trim()}
+                className="h-10 rounded-md border border-[#24786d] px-3 text-sm font-semibold text-[#24786d] hover:bg-[#eef8f4] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {isSearchingCache ? "查询中..." : "查询已生成歌曲"}
+              </button>
+              {songSuggestions.length ? (
+                <div className="grid gap-2 rounded-md border border-[#d8dfd2] bg-[#fbfcf8] p-2">
+                  {songSuggestions.map((song) => (
+                    <button
+                      key={`${song.songTitle}-${song.artist}-${song.level}`}
+                      onClick={() => loadCachedSong(song)}
+                      className="rounded-md bg-white px-3 py-2 text-left text-sm hover:bg-[#eef8f4]"
+                    >
+                      <span className="font-semibold">{song.songTitle}</span>
+                      <span className="ml-2 text-[#64716d]">{song.artist}</span>
+                      <span className="ml-2 rounded-full bg-[#edf4f1] px-2 py-0.5 text-xs text-[#24786d]">{song.level}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <label className="grid gap-1 text-sm font-medium">
                 歌手
                 <input value={artist} onChange={(event) => setArtist(event.target.value)} placeholder="例如：Official髭男dism" className="h-11 rounded-md border border-[#cbd5cf] px-3 outline-none focus:border-[#24786d]" />
@@ -523,7 +643,7 @@ export default function Home() {
               </label>
               <div className="rounded-md bg-[#f4f7ef] px-3 py-2 text-sm leading-6 text-[#42514d]">
                 <p>{isDirty ? "输入内容已经变动，请重新点击确认生成，右侧材料才会更新。" : formMessage}</p>
-                {!hasJapaneseText ? <p className="mt-1 text-[#9a3327]">提示：当前歌词未检测到日文字符。</p> : null}
+                {lyrics.trim() && !hasJapaneseText ? <p className="mt-1 text-[#9a3327]">提示：当前歌词未检测到日文字符。</p> : null}
               </div>
               <button
                 onClick={confirmGenerate}
