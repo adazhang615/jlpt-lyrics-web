@@ -1,13 +1,16 @@
-import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./schema";
 
+type D1Binding = Parameters<typeof drizzle>[0];
+
 export function getDb() {
-  if (!env.DB) {
+  const runtime = globalThis as unknown as { DB?: D1Binding };
+
+  if (!runtime.DB) {
     throw new Error(
-      "Cloudflare D1 binding `DB` is unavailable. Set the `d1` field in .openai/hosting.json to `DB` or let your control plane inject the real binding values before using the database."
+      "D1 binding `DB` is unavailable in this runtime. The Vercel deployment uses AI generation without D1 cache until a Vercel-compatible database is connected.",
     );
   }
 
-  return drizzle(env.DB, { schema });
+  return drizzle(runtime.DB, { schema });
 }
