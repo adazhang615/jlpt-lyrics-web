@@ -1,7 +1,3 @@
-import { and, desc, eq, sql } from "drizzle-orm";
-import { getDb } from "../../../db";
-import { songGenerationCache } from "../../../db/schema";
-
 type Level = "N5" | "N4" | "N3" | "N2" | "N1";
 
 type GenerateRequest = {
@@ -28,6 +24,12 @@ function normalizeSearchKey(value: string) {
 
 async function findCachedResult(songTitle: string, artist: string, level: Level) {
   try {
+    if (process.env.VERCEL) return null;
+    const [{ and, desc, eq, sql }, { getDb }, { songGenerationCache }] = await Promise.all([
+      import("drizzle-orm"),
+      import("../../../db"),
+      import("../../../db/schema"),
+    ]);
     const db = getDb();
     const titleKey = normalizeSearchKey(songTitle);
     const artistKey = normalizeSearchKey(artist);
@@ -66,6 +68,12 @@ async function findCachedResult(songTitle: string, artist: string, level: Level)
 
 async function storeCachedResult(songTitle: string, artist: string, level: Level, result: unknown) {
   try {
+    if (process.env.VERCEL) return;
+    const [{ sql }, { getDb }, { songGenerationCache }] = await Promise.all([
+      import("drizzle-orm"),
+      import("../../../db"),
+      import("../../../db/schema"),
+    ]);
     const db = getDb();
     await db
       .insert(songGenerationCache)

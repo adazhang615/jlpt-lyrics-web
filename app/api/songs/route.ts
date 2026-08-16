@@ -1,7 +1,3 @@
-import { and, desc, eq, like } from "drizzle-orm";
-import { getDb } from "../../../db";
-import { songGenerationCache } from "../../../db/schema";
-
 type Level = "N5" | "N4" | "N3" | "N2" | "N1";
 
 const levels = new Set(["N5", "N4", "N3", "N2", "N1"]);
@@ -15,6 +11,18 @@ function normalizeSearchKey(value: string) {
 }
 
 export async function GET(request: Request) {
+  if (process.env.VERCEL) {
+    return Response.json({
+      songs: [],
+      note: "Vercel 版本暂未连接缓存数据库。接入 Neon 或 Supabase 后即可搜索已生成歌曲。",
+    });
+  }
+
+  const [{ and, desc, eq, like }, { getDb }, { songGenerationCache }] = await Promise.all([
+    import("drizzle-orm"),
+    import("../../../db"),
+    import("../../../db/schema"),
+  ]);
   const url = new URL(request.url);
   const query = normalizeSearchKey(url.searchParams.get("q") ?? "");
   const level = url.searchParams.get("level") as Level | null;
