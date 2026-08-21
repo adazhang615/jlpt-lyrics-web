@@ -329,14 +329,14 @@ function ModuleProgress({ state }: { state: ModuleState }) {
   if (state.status === "idle" || state.status === "ready") return null;
   const isError = state.status === "error";
   return (
-    <div className={`mb-3 rounded-md border p-3 text-sm ${isError ? "border-[#ead0c8] bg-[#fff5f2] text-[#8d2d20]" : "border-[#cfe0d9] bg-[#f5fbf8] text-[#31544d]"}`}>
+    <div className={`rounded-md border px-3 py-2 text-sm ${isError ? "border-[#ead0c8] bg-[#fff5f2] text-[#8d2d20]" : "border-[#cfe0d9] bg-[#f5fbf8] text-[#31544d]"}`}>
       <div className="flex items-center justify-between gap-3">
-        <span className="font-semibold">{state.message}</span>
+        <span>{state.message}</span>
         {!isError ? <span className="text-xs font-semibold text-[#24786d]">{state.progress}%</span> : null}
       </div>
       {!isError ? (
-        <div className="mt-2 h-1.5 rounded-full bg-[#e1e8e3]">
-          <div className="h-1.5 rounded-full bg-[#24786d] transition-all" style={{ width: `${state.progress}%` }} />
+        <div className="mt-2 h-1 rounded-full bg-[#e1e8e3]">
+          <div className="h-1 rounded-full bg-[#24786d] transition-all" style={{ width: `${state.progress}%` }} />
         </div>
       ) : null}
     </div>
@@ -789,20 +789,6 @@ export default function Home() {
               {result.note}
             </div>
           ) : null}
-          {isAnyGenerating ? (
-            <div className="rounded-lg border border-[#cfe0d9] bg-white p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-semibold text-[#24312e]">分卡片生成中</p>
-                  <p className="mt-1 text-sm text-[#64716d]">当前卡片会优先展示，其他模块在后台继续补齐。</p>
-                </div>
-                <span className="text-sm font-semibold text-[#24786d]">{Math.round(moduleTabs.reduce((sum, item) => sum + moduleStates[item.key].progress, 0) / moduleTabs.length)}%</span>
-              </div>
-              <div className="mt-3 h-2 rounded-full bg-[#e4ebe5]">
-                <div className="h-2 rounded-full bg-[#24786d] transition-all" style={{ width: `${Math.round(moduleTabs.reduce((sum, item) => sum + moduleStates[item.key].progress, 0) / moduleTabs.length)}%` }} />
-              </div>
-            </div>
-          ) : null}
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
               <p className="text-sm text-[#64716d]">歌词行数</p>
@@ -821,33 +807,23 @@ export default function Home() {
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {moduleTabs.map((item) => {
               const active = activeModule === item.key;
-              const state = moduleStates[item.key];
               return (
                 <button
                   key={item.key}
                   onClick={() => setActiveModule(item.key)}
                   className={`rounded-lg border p-3 text-left transition ${active ? "border-[#24786d] bg-[#eef8f4]" : "border-[#d8dfd2] bg-white hover:bg-[#f7faf6]"}`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-[#24312e]">{item.label}</p>
-                    {state.status === "loading" ? <span className="text-xs font-semibold text-[#24786d]">{state.progress}%</span> : null}
-                    {state.status === "ready" ? <span className="text-xs font-semibold text-[#247343]">完成</span> : null}
-                    {state.status === "error" ? <span className="text-xs font-semibold text-[#9a3327]">失败</span> : null}
-                  </div>
+                  <p className="text-sm font-semibold text-[#24312e]">{item.label}</p>
                   <p className="mt-1 text-xs leading-5 text-[#64716d]">{item.description}</p>
-                  {state.status === "loading" ? (
-                    <div className="mt-2 h-1 rounded-full bg-[#dde8e2]">
-                      <div className="h-1 rounded-full bg-[#24786d] transition-all" style={{ width: `${state.progress}%` }} />
-                    </div>
-                  ) : null}
                 </button>
               );
             })}
           </div>
 
+          <ModuleProgress state={moduleStates[activeModule]} />
+
           {activeModule === "lyrics" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
-              <ModuleProgress state={moduleStates.lyrics} />
               <div className="mb-3 grid gap-1 sm:flex sm:items-center sm:justify-between sm:gap-3">
                 <h2 className="text-lg font-semibold sm:text-xl">歌词学习讲义预览</h2>
                 <span className="text-sm text-[#64716d]">{hasGenerated ? `${generatedTitle} / ${generatedArtist}` : "等待生成"}</span>
@@ -895,7 +871,6 @@ export default function Home() {
 
           {activeModule === "vocab" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
-              <ModuleProgress state={moduleStates.vocab} />
               <h2 className="text-lg font-semibold sm:text-xl">生词表</h2>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {result.vocab.length ? result.vocab.map((item) => (
@@ -914,7 +889,6 @@ export default function Home() {
 
           {activeModule === "grammar" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
-              <ModuleProgress state={moduleStates.grammar} />
               <h2 className="text-lg font-semibold sm:text-xl">语法点讲解</h2>
               <div className="mt-3 grid gap-3">
                 {result.grammar.length ? result.grammar.map((item) => (
@@ -933,7 +907,6 @@ export default function Home() {
 
           {activeModule === "drills" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
-              <ModuleProgress state={moduleStates.drills} />
               <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold sm:text-xl">交互式应试训练</h2>
