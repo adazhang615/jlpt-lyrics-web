@@ -234,6 +234,17 @@ function annotateKana(line: string) {
   return annotations.reduce((value, [from, to]) => value.replaceAll(from, to), line);
 }
 
+function placeAnswerAtPosition(drill: Drill, index: number): Drill {
+  const currentIndex = drill.choices.findIndex((choice) => choice === drill.answer);
+  if (currentIndex < 0) return drill;
+  const targetPositions = [2, 0, 3, 1];
+  const targetIndex = targetPositions[index % targetPositions.length];
+  if (currentIndex === targetIndex) return drill;
+  const choices = drill.choices.filter((_, choiceIndex) => choiceIndex !== currentIndex);
+  choices.splice(targetIndex, 0, drill.answer);
+  return { ...drill, choices };
+}
+
 function generateDrills(vocab: VocabItem[], grammar: GrammarItem[], level: Level): Drill[] {
   const first = vocab[0] ?? vocabularyBank[0];
   const second = vocab[1] ?? vocabularyBank[1];
@@ -242,7 +253,7 @@ function generateDrills(vocab: VocabItem[], grammar: GrammarItem[], level: Level
     .filter((item, index, array) => array.findIndex((candidate) => candidate.word === item.word) === index)
     .map((item) => `${item.word}（${item.kana}）：${item.meaning}`)
     .join("；");
-  return [
+  const drills = [
     {
       section: `${level} 文字・词汇`,
       question: `「${first.word}」的正确读音是？`,
@@ -272,6 +283,7 @@ function generateDrills(vocab: VocabItem[], grammar: GrammarItem[], level: Level
       explanation: "短文中直接出现「少し悲しいですが、とてもきれいでした」，所以要选同时包含“有点悲伤”和“很美”的选项。其他选项分别误读成天气、地点或写名字。",
     },
   ];
+  return drills.map(placeAnswerAtPosition);
 }
 
 function makeLocalResult(lyrics: string, level: Level): GeneratedResult {

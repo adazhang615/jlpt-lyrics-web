@@ -9,8 +9,22 @@ type GenerateRequest = {
   modules?: ModuleKey[];
 };
 
+type Drill = {
+  section: string;
+  question: string;
+  choices: string[];
+  answer: string;
+  explanation: string;
+};
+
 const levels = new Set(["N5", "N4", "N3", "N2", "N1"]);
 const moduleKeys: ModuleKey[] = ["lyrics", "vocab", "grammar", "drills"];
+const moduleOutputKeys: Record<ModuleKey, "lines" | "vocab" | "grammar" | "drills"> = {
+  lyrics: "lines",
+  vocab: "vocab",
+  grammar: "grammar",
+  drills: "drills",
+};
 
 function responsesEndpoint() {
   const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com").replace(/\/+$/, "");
@@ -181,7 +195,8 @@ const sharedProperties = {
 } as const;
 
 function makeSchema(modules: ModuleKey[]) {
-  const required = [...modules, "mode", "note"];
+  const outputKeys = modules.map((module) => moduleOutputKeys[module]);
+  const required = [...outputKeys, "mode", "note"];
   const properties = Object.fromEntries(
     required.map((key) => [key, sharedProperties[key as keyof typeof sharedProperties]]),
   );
@@ -190,6 +205,40 @@ function makeSchema(modules: ModuleKey[]) {
     additionalProperties: false,
     required,
     properties,
+  };
+}
+
+function placeAnswerAtPosition(drill: Drill, index: number): Drill {
+  const currentIndex = drill.choices.findIndex((choice) => choice === drill.answer);
+  if (currentIndex < 0) return drill;
+  const targetPositions = [2, 0, 3, 1];
+  const targetIndex = targetPositions[index % targetPositions.length];
+  if (currentIndex === targetIndex) return drill;
+  const choices = drill.choices.filter((_, choiceIndex) => choiceIndex !== currentIndex);
+  choices.splice(targetIndex, 0, drill.answer);
+  return { ...drill, choices };
+}
+
+function spreadCorrectAnswers(value: unknown) {
+  if (typeof value !== "object" || value === null) return value;
+  const candidate = value as { drills?: unknown };
+  if (!Array.isArray(candidate.drills)) return value;
+  return {
+    ...candidate,
+    drills: candidate.drills.map((item, index) => {
+      const drill = item as Partial<Drill>;
+      if (
+        typeof drill.section !== "string" ||
+        typeof drill.question !== "string" ||
+        !Array.isArray(drill.choices) ||
+        !drill.choices.every((choice) => typeof choice === "string") ||
+        typeof drill.answer !== "string" ||
+        typeof drill.explanation !== "string"
+      ) {
+        return item;
+      }
+      return placeAnswerAtPosition(drill as Drill, index);
+    }),
   };
 }
 
@@ -318,7 +367,7 @@ ${lyrics.slice(0, 9000)}`,
 
   const payload = await response.json();
   const text = extractOutputText(payload);
-  const parsed = JSON.parse(text) as unknown;
+  const parsed = spreadCorrectAnswers(JSON.parse(text) as unknown);
   if (isFullGeneration) {
     await storeCachedResult(songTitle, artist, level, parsed);
   }
