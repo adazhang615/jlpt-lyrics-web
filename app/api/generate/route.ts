@@ -1,13 +1,16 @@
 type Level = "N5" | "N4" | "N3" | "N2" | "N1";
+type ModuleKey = "lyrics" | "vocab" | "grammar" | "drills";
 
 type GenerateRequest = {
   songTitle?: string;
   artist?: string;
   level?: Level;
   lyrics?: string;
+  modules?: ModuleKey[];
 };
 
 const levels = new Set(["N5", "N4", "N3", "N2", "N1"]);
+const moduleKeys: ModuleKey[] = ["lyrics", "vocab", "grammar", "drills"];
 
 function responsesEndpoint() {
   const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com").replace(/\/+$/, "");
@@ -15,11 +18,7 @@ function responsesEndpoint() {
 }
 
 function normalizeSearchKey(value: string) {
-  return value
-    .trim()
-    .toLowerCase()
-    .normalize("NFKC")
-    .replace(/\s+/g, " ");
+  return value.trim().toLowerCase().normalize("NFKC").replace(/\s+/g, " ");
 }
 
 async function findCachedResult(songTitle: string, artist: string, level: Level) {
@@ -106,85 +105,104 @@ async function storeCachedResult(songTitle: string, artist: string, level: Level
   }
 }
 
-const schema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["lines", "vocab", "grammar", "drills", "mode", "note"],
-  properties: {
-    lines: {
-      type: "array",
-      minItems: 2,
-      maxItems: 80,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["ja", "zh"],
-        properties: {
-          ja: { type: "string" },
-          zh: { type: "string" },
-        },
+const sharedProperties = {
+  lines: {
+    type: "array",
+    minItems: 2,
+    maxItems: 80,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["ja", "zh"],
+      properties: {
+        ja: { type: "string" },
+        zh: { type: "string" },
       },
     },
-    vocab: {
-      type: "array",
-      minItems: 4,
-      maxItems: 20,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["word", "kana", "meaning", "pos", "jlpt", "usage"],
-        properties: {
-          word: { type: "string" },
-          kana: { type: "string" },
-          meaning: { type: "string" },
-          pos: { type: "string" },
-          jlpt: { type: "string", enum: ["N5", "N4", "N3", "N2", "N1"] },
-          usage: { type: "string" },
-        },
-      },
-    },
-    grammar: {
-      type: "array",
-      minItems: 3,
-      maxItems: 10,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["pattern", "jlpt", "explanation", "example"],
-        properties: {
-          pattern: { type: "string" },
-          jlpt: { type: "string" },
-          explanation: { type: "string" },
-          example: { type: "string" },
-        },
-      },
-    },
-    drills: {
-      type: "array",
-      minItems: 4,
-      maxItems: 8,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["section", "question", "choices", "answer", "explanation"],
-        properties: {
-          section: { type: "string" },
-          question: { type: "string" },
-          choices: {
-            type: "array",
-            minItems: 4,
-            maxItems: 4,
-            items: { type: "string" },
-          },
-          answer: { type: "string" },
-          explanation: { type: "string" },
-        },
-      },
-    },
-    mode: { type: "string", enum: ["ai"] },
-    note: { type: "string" },
   },
-};
+  vocab: {
+    type: "array",
+    minItems: 4,
+    maxItems: 20,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["word", "kana", "meaning", "pos", "jlpt", "usage"],
+      properties: {
+        word: { type: "string" },
+        kana: { type: "string" },
+        meaning: { type: "string" },
+        pos: { type: "string" },
+        jlpt: { type: "string", enum: ["N5", "N4", "N3", "N2", "N1"] },
+        usage: { type: "string" },
+      },
+    },
+  },
+  grammar: {
+    type: "array",
+    minItems: 3,
+    maxItems: 10,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["pattern", "jlpt", "explanation", "example"],
+      properties: {
+        pattern: { type: "string" },
+        jlpt: { type: "string" },
+        explanation: { type: "string" },
+        example: { type: "string" },
+      },
+    },
+  },
+  drills: {
+    type: "array",
+    minItems: 4,
+    maxItems: 8,
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["section", "question", "choices", "answer", "explanation"],
+      properties: {
+        section: { type: "string" },
+        question: { type: "string" },
+        choices: {
+          type: "array",
+          minItems: 4,
+          maxItems: 4,
+          items: { type: "string" },
+        },
+        answer: { type: "string" },
+        explanation: { type: "string" },
+      },
+    },
+  },
+  mode: { type: "string", enum: ["ai"] },
+  note: { type: "string" },
+} as const;
+
+function makeSchema(modules: ModuleKey[]) {
+  const required = [...modules, "mode", "note"];
+  const properties = Object.fromEntries(
+    required.map((key) => [key, sharedProperties[key as keyof typeof sharedProperties]]),
+  );
+  return {
+    type: "object",
+    additionalProperties: false,
+    required,
+    properties,
+  };
+}
+
+function moduleInstructions(modules: ModuleKey[], level: Level) {
+  const instructions: Record<ModuleKey, string> = {
+    lyrics:
+      "lines：逐行给出日语原文。含汉字处在原文中用括号标注假名，例如 君（きみ）。zh 给自然中文学习译文，不要机械直译。",
+    vocab: `vocab：从歌词中提取适合 ${level} 学习者的生词，必须来自歌词，给假名、中文、词性、JLPT等级和一句用法。只选目标等级及更低等级中对备考有价值的内容。`,
+    grammar: `grammar：提取歌词中适合 ${level} 的语法点，给简明讲解和例句。不要覆盖N5-N1全等级。`,
+    drills: `drills：生成4到8道JLPT风格选择题，题型包含文字词汇、语法、读解。每题4个选项，answer必须完全等于choices里的一个选项。explanation要精简：词汇题说明其他选项的中日含义；语法题说明其他选项为什么不对；读解题说明原文依据。`,
+  };
+  return modules.map((module) => instructions[module]).join("\n");
+}
 
 function extractOutputText(payload: unknown) {
   if (typeof payload !== "object" || payload === null) return "";
@@ -204,19 +222,29 @@ function extractOutputText(payload: unknown) {
   return "";
 }
 
+function parseModules(value: unknown): ModuleKey[] {
+  if (!Array.isArray(value)) return moduleKeys;
+  const requested = value.filter((item): item is ModuleKey => moduleKeys.includes(item as ModuleKey));
+  return requested.length ? Array.from(new Set(requested)) : moduleKeys;
+}
+
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as GenerateRequest;
   const songTitle = body.songTitle?.trim() ?? "";
   const artist = body.artist?.trim() ?? "";
   const level = body.level;
   const lyrics = body.lyrics?.trim() ?? "";
+  const modules = parseModules(body.modules);
+  const isFullGeneration = modules.length === moduleKeys.length && moduleKeys.every((key) => modules.includes(key));
 
   if (!songTitle || !level || !levels.has(level)) {
     return Response.json({ error: "Invalid request" }, { status: 400 });
   }
 
-  const cached = await findCachedResult(songTitle, artist, level);
-  if (cached) return Response.json(cached);
+  if (isFullGeneration) {
+    const cached = await findCachedResult(songTitle, artist, level);
+    if (cached) return Response.json(cached);
+  }
 
   if (!artist || lyrics.length < 10) {
     return Response.json(
@@ -246,7 +274,7 @@ export async function POST(request: Request) {
         {
           role: "system",
           content:
-            "你是有30年经验的JLPT日语教师。请根据用户提供的歌词生成中文学习材料。只提取目标等级及更低等级中对备考有价值的内容，不要覆盖N5-N1全等级。不要做听力模拟，不要做歌词默写。输出必须是严格JSON。",
+            "你是有30年经验的JLPT日语老师。请根据用户提供的歌词生成中文学习材料。只提取目标等级及更低等级中对备考有价值的内容，不要覆盖N5-N1全等级。不要做听力模拟，不要做歌词默写。输出必须是严格JSON。",
         },
         {
           role: "user",
@@ -254,11 +282,10 @@ export async function POST(request: Request) {
 歌手：${artist}
 备考等级：${level}
 
+只生成这些模块：${modules.join(", ")}
 任务：
-1. lines：逐行给出日语原文。含汉字处在原文中用括号标注假名，例如 君（きみ）。zh 给自然中文学习译文。
-2. vocab：从歌词中提取适合 ${level} 学习者的生词，必须来自歌词，给假名、中文、词性、JLPT等级和一句用法。
-3. grammar：提取歌词中适合 ${level} 的语法点，给解释和例句。
-4. drills：生成4到8道JLPT风格选择题，题型包含文字词汇、语法、读解。每题4个选项，answer必须完全等于choices里的一个选项。explanation要精简：词汇题说明其他选项的中日含义；语法题说明其他选项为什么不对；读解题说明原文依据。
+${moduleInstructions(modules, level)}
+mode 固定为 "ai"。note 用一句中文说明本次已生成的模块。
 
 歌词：
 ${lyrics.slice(0, 9000)}`,
@@ -268,7 +295,7 @@ ${lyrics.slice(0, 9000)}`,
         format: {
           type: "json_schema",
           name: "jlpt_lyrics_material",
-          schema,
+          schema: makeSchema(modules),
           strict: true,
         },
       },
@@ -292,6 +319,8 @@ ${lyrics.slice(0, 9000)}`,
   const payload = await response.json();
   const text = extractOutputText(payload);
   const parsed = JSON.parse(text) as unknown;
-  await storeCachedResult(songTitle, artist, level, parsed);
+  if (isFullGeneration) {
+    await storeCachedResult(songTitle, artist, level, parsed);
+  }
   return Response.json(parsed);
 }

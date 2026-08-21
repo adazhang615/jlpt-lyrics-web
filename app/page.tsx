@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 type Level = "N5" | "N4" | "N3" | "N2" | "N1";
 type ModuleKey = "lyrics" | "vocab" | "grammar" | "drills";
+type ModuleStatus = "idle" | "loading" | "ready" | "error";
 
 type VocabItem = {
   word: string;
@@ -41,6 +42,12 @@ type GeneratedResult = {
   drills: Drill[];
   mode: "ai" | "local";
   note?: string;
+};
+
+type ModuleState = {
+  status: ModuleStatus;
+  progress: number;
+  message: string;
 };
 
 type GeneratedInput = {
@@ -127,6 +134,28 @@ const moduleTabs: Array<{ key: ModuleKey; label: string; description: string }> 
   { key: "grammar", label: "语法", description: "歌词里的考点" },
   { key: "drills", label: "训练", description: "选择题和简析" },
 ];
+
+const emptyResult: GeneratedResult = {
+  lines: [],
+  vocab: [],
+  grammar: [],
+  drills: [],
+  mode: "local",
+};
+
+const defaultModuleStates: Record<ModuleKey, ModuleState> = {
+  lyrics: { status: "idle", progress: 0, message: "等待生成" },
+  vocab: { status: "idle", progress: 0, message: "等待生成" },
+  grammar: { status: "idle", progress: 0, message: "等待生成" },
+  drills: { status: "idle", progress: 0, message: "等待生成" },
+};
+
+const moduleLoadingCopy: Record<ModuleKey, string> = {
+  lyrics: "正在整理歌词和中文译文",
+  vocab: "正在提取目标等级生词",
+  grammar: "正在分析歌词语法点",
+  drills: "正在生成应试训练题",
+};
 
 function normalizeLines(text: string) {
   return text
@@ -280,22 +309,38 @@ function describeGenerationError(payload: unknown) {
   return "AI 生成暂时失败，已切换到本地演示模式。";
 }
 
-function htmlEscape(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
-
-function download(filename: string, content: string, type: string) {
-  const blob = new Blob([content], { type });
+async function downloadFromResponse(response: Response, fallbackName: string) {
+  if (!response.ok) throw new Error("导出失败，请稍后再试。");
+  const blob = await response.blob();
+  const header = response.headers.get("Content-Disposition") ?? "";
+  const filenameMatch = header.match(/filename\*=UTF-8''([^;]+)/);
+  const filename = filenameMatch ? decodeURIComponent(filenameMatch[1]) : fallbackName;
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
+  document.body.appendChild(anchor);
   anchor.click();
+  anchor.remove();
   URL.revokeObjectURL(url);
 }
 
-function makeWordDoc(title: string, body: string) {
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${htmlEscape(title)}</title><style>body{font-family:Arial,'Yu Gothic',sans-serif;line-height:1.55;color:#17202a}h1{font-size:24px}h2{font-size:18px;margin-top:24px}table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #d7dee8;padding:8px;vertical-align:top}th{background:#edf4f7}</style></head><body>${body}</body></html>`;
+function ModuleProgress({ state }: { state: ModuleState }) {
+  if (state.status === "idle" || state.status === "ready") return null;
+  const isError = state.status === "error";
+  return (
+    <div className={`mb-3 rounded-md border p-3 text-sm ${isError ? "border-[#ead0c8] bg-[#fff5f2] text-[#8d2d20]" : "border-[#cfe0d9] bg-[#f5fbf8] text-[#31544d]"}`}>
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-semibold">{state.message}</span>
+        {!isError ? <span className="text-xs font-semibold text-[#24786d]">{state.progress}%</span> : null}
+      </div>
+      {!isError ? (
+        <div className="mt-2 h-1.5 rounded-full bg-[#e1e8e3]">
+          <div className="h-1.5 rounded-full bg-[#24786d] transition-all" style={{ width: `${state.progress}%` }} />
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export default function Home() {
@@ -308,12 +353,11 @@ export default function Home() {
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [isTrainingOpen, setIsTrainingOpen] = useState(false);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [generationProgress, setGenerationProgress] = useState(0);
-  const [generationStage, setGenerationStage] = useState("等待生成");
+  const [moduleStates, setModuleStates] = useState<Record<ModuleKey, ModuleState>>(defaultModuleStates);
   const [activeModule, setActiveModule] = useState<ModuleKey>("lyrics");
   const [songSuggestions, setSongSuggestions] = useState<SongSuggestion[]>([]);
   const [isSearchingCache, setIsSearchingCache] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [formMessage, setFormMessage] = useState("填写完成后点击确认生成，右侧才会更新学习材料。");
 
   const generatedTitle = generatedInput?.songTitle ?? "";
@@ -321,38 +365,8 @@ export default function Home() {
   const generatedLevel = generatedInput?.level ?? level;
 
   const result = useMemo(() => {
-    return generatedResult ?? { lines: [], vocab: [], grammar: [], drills: [], mode: "local" as const };
+    return generatedResult ?? emptyResult;
   }, [generatedResult]);
-
-  const handoutHtml = useMemo(() => {
-    const lyricRows = result.lines
-      .map((line) => `<tr><td>${htmlEscape(line.ja)}</td><td>${htmlEscape(line.zh)}</td></tr>`)
-      .join("");
-    const vocabRows = result.vocab
-      .map((item) => `<tr><td>${item.word}</td><td>${item.kana}</td><td>${item.meaning}</td><td>${item.pos}</td><td>${item.jlpt}</td><td>${item.usage}</td></tr>`)
-      .join("");
-    const grammarRows = result.grammar
-      .map((item) => `<tr><td>${item.pattern}</td><td>${item.jlpt}</td><td>${item.explanation}</td><td>${item.example}</td></tr>`)
-      .join("");
-    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 歌词学习讲义</h1><h2>歌词对照</h2><table><thead><tr><th>日语</th><th>中文学习译文</th></tr></thead><tbody>${lyricRows}</tbody></table><h2>生词表</h2><table><thead><tr><th>单词</th><th>假名</th><th>中文</th><th>词性</th><th>JLPT</th><th>用法</th></tr></thead><tbody>${vocabRows}</tbody></table><h2>语法点</h2><table><thead><tr><th>语法</th><th>等级</th><th>讲解</th><th>例句</th></tr></thead><tbody>${grammarRows}</tbody></table>`;
-  }, [generatedArtist, generatedLevel, generatedTitle, result.grammar, result.lines, result.vocab]);
-
-  const drillHtml = useMemo(() => {
-    const rows = result.drills
-      .map((item, index) => `<tr><td>${index + 1}</td><td>${item.section}</td><td>${htmlEscape(item.question)}</td><td>${item.choices.map(htmlEscape).join("<br>")}</td><td>${htmlEscape(item.answer)}</td><td>${htmlEscape(item.explanation)}</td></tr>`)
-      .join("");
-    return `<h1>${htmlEscape(generatedTitle)} / ${htmlEscape(generatedArtist)} ${generatedLevel} 应试训练</h1><table><thead><tr><th>No.</th><th>题型</th><th>题干</th><th>选项</th><th>答案</th><th>简析</th></tr></thead><tbody>${rows}</tbody></table>`;
-  }, [generatedArtist, generatedLevel, generatedTitle, result.drills]);
-
-  const exportPayload = {
-    song_title: generatedTitle,
-    artist: generatedArtist,
-    target_level: generatedLevel,
-    lyrics: result.lines,
-    vocabulary: result.vocab,
-    grammar: result.grammar,
-    drills: result.drills,
-  };
 
   const hasGenerated = Boolean(generatedInput);
   const hasJapaneseText = /[\u3040-\u30ff\u3400-\u9fff]/.test(lyrics);
@@ -368,20 +382,50 @@ export default function Home() {
   const accuracy = answeredCount ? Math.round((correctCount / answeredCount) * 100) : 0;
   const currentQuestion = result.drills[currentQuestionIndex] ?? result.drills[0];
   const selectedCurrentAnswer = currentQuestion ? selectedAnswers[currentQuestion.question] : "";
+  const isAnyGenerating = moduleTabs.some((item) => moduleStates[item.key].status === "loading");
+  const canExportHandout = hasGenerated && result.lines.length > 0 && !isExporting;
+  const canExportDrill = hasGenerated && result.drills.length > 0 && !isExporting;
 
   useEffect(() => {
-    if (!isGenerating) return;
-    const stages = ["整理歌词", "生成讲义", "提取词汇", "分析语法", "组装训练题"];
+    const loadingModules = moduleTabs.map((item) => item.key).filter((key) => moduleStates[key].status === "loading");
+    if (!loadingModules.length) return;
     const timer = window.setInterval(() => {
-      setGenerationProgress((value) => {
-        const next = Math.min(92, value + 7);
-        const stageIndex = Math.min(stages.length - 1, Math.floor((next / 100) * stages.length));
-        setGenerationStage(stages[stageIndex]);
+      setModuleStates((current) => {
+        const next = { ...current };
+        loadingModules.forEach((key) => {
+          if (next[key].status === "loading") {
+            next[key] = { ...next[key], progress: Math.min(92, next[key].progress + 6) };
+          }
+        });
         return next;
       });
     }, 650);
     return () => window.clearInterval(timer);
-  }, [isGenerating]);
+  }, [moduleStates]);
+
+  function updateModuleState(module: ModuleKey, state: Partial<ModuleState>) {
+    setModuleStates((current) => ({ ...current, [module]: { ...current[module], ...state } }));
+  }
+
+  function resetModuleStates(status: ModuleStatus = "idle") {
+    setModuleStates(
+      Object.fromEntries(
+        moduleTabs.map((item) => [
+          item.key,
+          { status, progress: status === "loading" ? 8 : 0, message: status === "loading" ? moduleLoadingCopy[item.key] : "等待生成" },
+        ]),
+      ) as Record<ModuleKey, ModuleState>,
+    );
+  }
+
+  function mergeGeneratedPartial(partial: Partial<GeneratedResult>) {
+    setGeneratedResult((current) => ({
+      ...(current ?? emptyResult),
+      ...partial,
+      mode: partial.mode ?? current?.mode ?? "ai",
+      note: partial.note ?? current?.note,
+    }));
+  }
 
   async function confirmGenerate() {
     const cleanTitle = songTitle.trim();
@@ -405,49 +449,84 @@ export default function Home() {
       return;
     }
     const nextInput = { songTitle: cleanTitle, artist: cleanArtist, level, lyrics: cleanLyrics };
-    setIsGenerating(true);
-    setGenerationProgress(8);
-    setGenerationStage("整理歌词");
+    if (!cleanLyrics) {
+      resetModuleStates("loading");
+      setFormMessage("正在查询已生成歌曲缓存。");
+      try {
+        const response = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(nextInput),
+        });
+        if (!response.ok) {
+          const errorPayload = await response.json().catch(() => ({}));
+          throw new Error(describeGenerationError(errorPayload));
+        }
+        const data = (await response.json()) as GeneratedResult;
+        setGeneratedInput(nextInput);
+        setGeneratedResult(data);
+        resetModuleStates("ready");
+        setFormMessage(`已读取 ${cleanTitle} / ${cleanArtist || "未知歌手"} 的 ${level} 材料。`);
+      } catch (error) {
+        resetModuleStates("idle");
+        setFormMessage(error instanceof Error ? error.message : "缓存里还没有这首歌。请补充歌词生成一次。");
+      }
+      return;
+    }
+    setGeneratedInput(nextInput);
+    setGeneratedResult(emptyResult);
+    resetModuleStates("loading");
     setActiveModule("lyrics");
-    setFormMessage("正在生成学习材料，请稍等。");
+    setFormMessage("已开始生成。歌词讲义会优先出现，其他卡片会继续在后台生成。");
     setSelectedAnswers({});
     setIsTrainingOpen(false);
     setCurrentQuestionIndex(0);
+    void generateModules(nextInput);
+  }
+
+  async function generateOneModule(nextInput: GeneratedInput, module: ModuleKey) {
+    updateModuleState(module, { status: "loading", progress: 12, message: moduleLoadingCopy[module] });
     try {
       const response = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(nextInput),
+        body: JSON.stringify({ ...nextInput, modules: [module] }),
       });
       if (!response.ok) {
         const errorPayload = await response.json().catch(() => ({}));
         throw new Error(describeGenerationError(errorPayload));
       }
-      const data = (await response.json()) as GeneratedResult;
-      setGeneratedInput(nextInput);
-      setGeneratedResult(data);
-      setGenerationProgress(100);
-      setGenerationStage("生成完成");
-      setFormMessage(`已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
+      const data = (await response.json()) as Partial<GeneratedResult>;
+      mergeGeneratedPartial(data);
+      updateModuleState(module, { status: "ready", progress: 100, message: "生成完成" });
+      return true;
     } catch (error) {
-      if (!cleanLyrics) {
-        const message = error instanceof Error ? error.message : "缓存里还没有这首歌。请补充歌手和歌词，生成一次后下次即可直接读取。";
-        setFormMessage(message);
-        setIsGenerating(false);
-        setGenerationProgress(0);
-        setGenerationStage("等待生成");
-        return;
+      if (nextInput.lyrics) {
+        const localResult = makeLocalResult(nextInput.lyrics, nextInput.level);
+        const fallback: Record<ModuleKey, Partial<GeneratedResult>> = {
+          lyrics: { lines: localResult.lines },
+          vocab: { vocab: localResult.vocab },
+          grammar: { grammar: localResult.grammar },
+          drills: { drills: localResult.drills },
+        };
+        mergeGeneratedPartial({ ...fallback[module], mode: "local", note: error instanceof Error ? error.message : localResult.note });
       }
-      const localResult = makeLocalResult(cleanLyrics, level);
-      const message = error instanceof Error ? error.message : localResult.note;
-      setGeneratedInput(nextInput);
-      setGeneratedResult({ ...localResult, note: message ?? localResult.note });
-      setGenerationProgress(100);
-      setGenerationStage("已切换到演示模式");
-      setFormMessage(message ?? localResult.note ?? `已生成 ${cleanTitle} / ${cleanArtist} 的 ${level} 材料。`);
-    } finally {
-      setIsGenerating(false);
+      updateModuleState(module, {
+        status: nextInput.lyrics ? "ready" : "error",
+        progress: nextInput.lyrics ? 100 : 0,
+        message: error instanceof Error ? error.message : "生成失败",
+      });
+      return false;
     }
+  }
+
+  async function generateModules(nextInput: GeneratedInput) {
+    const firstModule: ModuleKey = "lyrics";
+    const restModules = moduleTabs.map((item) => item.key).filter((key) => key !== firstModule);
+    const firstOk = await generateOneModule(nextInput, firstModule);
+    setFormMessage(firstOk ? `${moduleTabs.find((item) => item.key === firstModule)?.label}已生成，其余卡片继续生成中。` : "当前卡片生成失败，已尽量提供本地演示结果。");
+    await Promise.all(restModules.map((module) => generateOneModule(nextInput, module)));
+    setFormMessage(`已完成 ${nextInput.songTitle} / ${nextInput.artist} 的 ${nextInput.level} 材料。`);
   }
 
   function chooseAnswer(question: string, choice: string) {
@@ -457,6 +536,35 @@ export default function Home() {
   function resetQuiz() {
     setSelectedAnswers({});
     setCurrentQuestionIndex(0);
+  }
+
+  async function exportFile(kind: "handout" | "drill" | "json") {
+    if (!hasGenerated) return;
+    setIsExporting(true);
+    try {
+      const response = await fetch("/api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind,
+          title: generatedTitle,
+          artist: generatedArtist,
+          level: generatedLevel,
+          payload: {
+            lines: result.lines,
+            vocab: result.vocab,
+            grammar: result.grammar,
+            drills: result.drills,
+          },
+        }),
+      });
+      await downloadFromResponse(response, `${generatedTitle || "JLPT"}_${generatedLevel}_${kind}.${kind === "json" ? "json" : "doc"}`);
+      setFormMessage("文件已开始下载。");
+    } catch (error) {
+      setFormMessage(error instanceof Error ? error.message : "导出失败，请稍后再试。");
+    } finally {
+      setIsExporting(false);
+    }
   }
 
   async function searchCachedSongs() {
@@ -497,9 +605,7 @@ export default function Home() {
     setLyrics(nextLyrics);
     const cleanTitle = nextTitle.trim();
     if (!cleanTitle) return;
-    setIsGenerating(true);
-    setGenerationProgress(8);
-    setGenerationStage("查询缓存");
+    resetModuleStates("loading");
     setActiveModule("lyrics");
     setFormMessage("正在读取缓存。");
     setSelectedAnswers({});
@@ -518,17 +624,15 @@ export default function Home() {
       const data = (await response.json()) as GeneratedResult;
       setGeneratedInput({ songTitle: cleanTitle, artist: nextArtist.trim(), level: nextLevel, lyrics: nextLyrics.trim() });
       setGeneratedResult(data);
-      setGenerationProgress(100);
-      setGenerationStage("读取完成");
+      resetModuleStates("ready");
       setFormMessage(`已读取 ${cleanTitle} / ${nextArtist} 的 ${nextLevel} 材料。`);
     } catch (error) {
       setSongTitle(previous.songTitle);
       setArtist(previous.artist);
       setLevel(previous.level);
       setLyrics(previous.lyrics);
+      resetModuleStates("idle");
       setFormMessage(error instanceof Error ? error.message : "缓存读取失败。");
-    } finally {
-      setIsGenerating(false);
     }
   }
 
@@ -550,8 +654,7 @@ export default function Home() {
     setSelectedAnswers({});
     setIsTrainingOpen(false);
     setCurrentQuestionIndex(0);
-    setGenerationProgress(0);
-    setGenerationStage("等待生成");
+    resetModuleStates("idle");
     setActiveModule("lyrics");
     setFormMessage("已清空。填写完成后点击确认生成，右侧才会更新学习材料。");
   }
@@ -647,10 +750,10 @@ export default function Home() {
               </div>
               <button
                 onClick={confirmGenerate}
-                disabled={isGenerating}
+                disabled={isAnyGenerating}
                 className="h-11 rounded-md bg-[#24786d] px-4 text-sm font-semibold text-white hover:bg-[#1f695f] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {isGenerating ? "生成中..." : "确认生成学习材料"}
+                {isAnyGenerating ? "生成中..." : "确认生成学习材料"}
               </button>
             </div>
           </div>
@@ -659,13 +762,13 @@ export default function Home() {
             <p className="text-sm font-semibold">{level} 生成策略</p>
             <p className="mt-2 text-sm leading-6 text-[#dfe9e4]">{levelNotes[level]}</p>
             <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_handout.doc`, makeWordDoc("handout", handoutHtml), "application/msword")} className="h-10 rounded-md bg-[#f2c14e] px-3 text-sm font-semibold text-[#1e251f] disabled:cursor-not-allowed disabled:opacity-45">
-                下载讲义
+              <button disabled={!canExportHandout} onClick={() => exportFile("handout")} className="h-10 rounded-md bg-[#f2c14e] px-3 text-sm font-semibold text-[#1e251f] disabled:cursor-not-allowed disabled:opacity-45">
+                {isExporting ? "导出中..." : "下载讲义"}
               </button>
-              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}_drill.doc`, makeWordDoc("drill", drillHtml), "application/msword")} className="h-10 rounded-md bg-[#9fd5c6] px-3 text-sm font-semibold text-[#162422] disabled:cursor-not-allowed disabled:opacity-45">
+              <button disabled={!canExportDrill} onClick={() => exportFile("drill")} className="h-10 rounded-md bg-[#9fd5c6] px-3 text-sm font-semibold text-[#162422] disabled:cursor-not-allowed disabled:opacity-45">
                 下载练习
               </button>
-              <button disabled={!hasGenerated} onClick={() => download(`${generatedTitle}_${generatedArtist}_${generatedLevel}.json`, JSON.stringify(exportPayload, null, 2), "application/json")} className="h-10 rounded-md border border-[#71837d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-2">
+              <button disabled={!hasGenerated || isExporting} onClick={() => exportFile("json")} className="h-10 rounded-md border border-[#71837d] px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45 sm:col-span-2">
                 导出 JSON
               </button>
             </div>
@@ -686,17 +789,17 @@ export default function Home() {
               {result.note}
             </div>
           ) : null}
-          {isGenerating ? (
+          {isAnyGenerating ? (
             <div className="rounded-lg border border-[#cfe0d9] bg-white p-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-sm font-semibold text-[#24312e]">{generationStage}</p>
-                  <p className="mt-1 text-sm text-[#64716d]">正在生成材料，完成后会自动进入对应页面。</p>
+                  <p className="text-sm font-semibold text-[#24312e]">分卡片生成中</p>
+                  <p className="mt-1 text-sm text-[#64716d]">当前卡片会优先展示，其他模块在后台继续补齐。</p>
                 </div>
-                <span className="text-sm font-semibold text-[#24786d]">{generationProgress}%</span>
+                <span className="text-sm font-semibold text-[#24786d]">{Math.round(moduleTabs.reduce((sum, item) => sum + moduleStates[item.key].progress, 0) / moduleTabs.length)}%</span>
               </div>
               <div className="mt-3 h-2 rounded-full bg-[#e4ebe5]">
-                <div className="h-2 rounded-full bg-[#24786d] transition-all" style={{ width: `${generationProgress}%` }} />
+                <div className="h-2 rounded-full bg-[#24786d] transition-all" style={{ width: `${Math.round(moduleTabs.reduce((sum, item) => sum + moduleStates[item.key].progress, 0) / moduleTabs.length)}%` }} />
               </div>
             </div>
           ) : null}
@@ -718,14 +821,25 @@ export default function Home() {
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {moduleTabs.map((item) => {
               const active = activeModule === item.key;
+              const state = moduleStates[item.key];
               return (
                 <button
                   key={item.key}
                   onClick={() => setActiveModule(item.key)}
                   className={`rounded-lg border p-3 text-left transition ${active ? "border-[#24786d] bg-[#eef8f4]" : "border-[#d8dfd2] bg-white hover:bg-[#f7faf6]"}`}
                 >
-                  <p className="text-sm font-semibold text-[#24312e]">{item.label}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-semibold text-[#24312e]">{item.label}</p>
+                    {state.status === "loading" ? <span className="text-xs font-semibold text-[#24786d]">{state.progress}%</span> : null}
+                    {state.status === "ready" ? <span className="text-xs font-semibold text-[#247343]">完成</span> : null}
+                    {state.status === "error" ? <span className="text-xs font-semibold text-[#9a3327]">失败</span> : null}
+                  </div>
                   <p className="mt-1 text-xs leading-5 text-[#64716d]">{item.description}</p>
+                  {state.status === "loading" ? (
+                    <div className="mt-2 h-1 rounded-full bg-[#dde8e2]">
+                      <div className="h-1 rounded-full bg-[#24786d] transition-all" style={{ width: `${state.progress}%` }} />
+                    </div>
+                  ) : null}
                 </button>
               );
             })}
@@ -733,6 +847,7 @@ export default function Home() {
 
           {activeModule === "lyrics" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <ModuleProgress state={moduleStates.lyrics} />
               <div className="mb-3 grid gap-1 sm:flex sm:items-center sm:justify-between sm:gap-3">
                 <h2 className="text-lg font-semibold sm:text-xl">歌词学习讲义预览</h2>
                 <span className="text-sm text-[#64716d]">{hasGenerated ? `${generatedTitle} / ${generatedArtist}` : "等待生成"}</span>
@@ -780,6 +895,7 @@ export default function Home() {
 
           {activeModule === "vocab" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <ModuleProgress state={moduleStates.vocab} />
               <h2 className="text-lg font-semibold sm:text-xl">生词表</h2>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {result.vocab.length ? result.vocab.map((item) => (
@@ -798,6 +914,7 @@ export default function Home() {
 
           {activeModule === "grammar" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <ModuleProgress state={moduleStates.grammar} />
               <h2 className="text-lg font-semibold sm:text-xl">语法点讲解</h2>
               <div className="mt-3 grid gap-3">
                 {result.grammar.length ? result.grammar.map((item) => (
@@ -816,6 +933,7 @@ export default function Home() {
 
           {activeModule === "drills" ? (
             <div className="rounded-lg border border-[#d8dfd2] bg-white p-3 sm:p-4">
+              <ModuleProgress state={moduleStates.drills} />
               <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-lg font-semibold sm:text-xl">交互式应试训练</h2>
